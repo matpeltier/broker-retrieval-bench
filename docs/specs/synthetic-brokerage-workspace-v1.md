@@ -4,39 +4,19 @@
 
 Build a synthetic brokerage information system that can later support retrieval benchmarks for Professional Liability / E&O submission preparation.
 
-The immediate goal is not to build the retriever, model runner, or evaluation layer. The V1 goal is to generate a realistic, messy, multi-source workspace that looks closer to how a small brokerage actually stores client and policy information.
+The immediate goal is not to build the retriever, model runner, evaluation layer, or MCP server. V1 only generates a realistic, messy, multi-source workspace that looks closer to how a small brokerage stores client and policy information.
 
-This workspace will support Article 3:
+This workspace supports Article 3:
 
 > The model can read the file, but the broker still has to find it.
 
-## Scope
+## Product Decision
 
-### In Scope
+V1 focuses on synthetic information-system generation, not retrieval.
 
-- A standalone repository at `src/broker-retrieval-bench`.
-- A seed-driven synthetic data generator.
-- A multi-source mocked information system with separate source folders.
-- Plausible E&O / Professional Liability brokerage data.
-- Mixed document formats: Markdown, CSV, XLSX, DOCX, PDF, PNG, YAML/JSON.
-- Intentional noise: stale versions, duplicates, misnamed files, wrong-entity documents, incomplete loss history, and contradictory fields.
-- A `workspace_manifest` that records all generated entities, documents, source systems, versions, and relationships.
+Article 2 tested a baseline where the broker manually gave the assistant the right files. That was useful, but it skipped the upstream operational work: finding those files. Article 3 needs a dataset that exposes that hidden work.
 
-### Out Of Scope For V1
-
-- Retrieval algorithms.
-- Retrieval metrics.
-- Model API calls.
-- MCP servers.
-- Agent workflows.
-- Full benchmark reports.
-- Any write actions into mocked systems.
-
-## Why This Comes Before Retrieval
-
-Article 2 tested the baseline where the broker manually gave the assistant the right files. That was useful, but it skipped the upstream operational work: finding those files.
-
-To test retrieval properly, we first need a workspace that contains the same kinds of mess a broker faces:
+The generated workspace should contain the same kinds of mess a broker faces:
 
 - client information spread across systems;
 - old and current policy versions;
@@ -48,6 +28,75 @@ To test retrieval properly, we first need a workspace that contains the same kin
 - multiple legal entities that can be confused.
 
 If the synthetic workspace is too clean, the retrieval benchmark will not teach us much.
+
+## Scope
+
+### In Scope
+
+- A standalone repository at `src/broker-retrieval-bench`.
+- A single CLI command: `broker-retrieval-bench seed`.
+- A staged, seed-driven synthetic data generator.
+- A canonical generated workspace at `synthetic_workspace/`.
+- A multi-source mocked information system with separate folders for Gmail, Drive, CRM, carrier portal, and registry data.
+- Plausible US/UK brokerage data with E&O / Professional Liability as the target line and other insurance lines as distractors.
+- Mixed real file formats: Markdown or EML, CSV, XLSX, DOCX, PDF, YAML/JSON.
+- Intentional noise: stale versions, duplicates, misnamed files, wrong-entity documents, incomplete loss history, contradictory revenue, and outdated CRM values.
+- A `workspace_manifest.yaml` that records all generated entities, documents, source systems, versions, paths, and relationships.
+- A human-readable `generation_report.md`.
+
+### Out Of Scope For V1
+
+- Retrieval algorithms.
+- Retrieval metrics.
+- Model answer generation.
+- MCP servers.
+- Agent workflows.
+- Full benchmark reports.
+- Any write actions into mocked systems.
+- Image generation, screenshots, OCR, and scanned PDFs.
+
+## User Interface
+
+The only user-facing command in V1 is:
+
+```bash
+broker-retrieval-bench seed
+broker-retrieval-bench seed --force
+```
+
+Behavior:
+
+- `seed` refuses to run if `synthetic_workspace/` or `manifests/workspace_manifest.yaml` already exists.
+- `seed --force` regenerates the canonical workspace.
+- The command creates one shared workspace, not per-run workspaces.
+- Future benchmark runs will read this workspace without modifying it.
+
+## Configuration
+
+Configuration comes from environment variables. A seed config file may provide defaults, but environment variables override them.
+
+Required:
+
+```text
+OPENROUTER_API_KEY
+BROKER_SEED_TEXT_MODEL
+```
+
+Optional with defaults:
+
+```text
+NB_CUSTOMERS=100
+NB_FILES_PER_CUSTOMER=10
+RANDOM_SEED=42
+GEN_CONCURRENCY=5
+```
+
+Semantics:
+
+- `NB_CUSTOMERS` controls the portfolio size.
+- `NB_FILES_PER_CUSTOMER` is a target average, not an exact value.
+- `RANDOM_SEED` controls deterministic entity, relationship, and noise planning.
+- `GEN_CONCURRENCY` caps concurrent OpenRouter calls.
 
 ## Repository Shape
 
@@ -64,12 +113,12 @@ src/broker-retrieval-bench/
     seed_config.yaml
     prompts/
       email_thread.md
-      policy_pdf.md
-      crm_export.md
+      policy.md
+      crm_note.md
       loss_run.md
-      questionnaire_docx.md
+      questionnaire.md
       carrier_requirements.md
-      portal_screenshot.md
+      registry_extract.md
 
   synthetic_workspace/
     gmail/
@@ -85,7 +134,6 @@ src/broker-retrieval-bench/
     carrier_portal/
       requirements/
       forms/
-      screenshots/
     registry/
       company_extracts/
 
@@ -95,49 +143,83 @@ src/broker-retrieval-bench/
 
   src/
     broker_retrieval_bench/
-      seed/
-      sources/
-      documents/
+      cli.py
+      config.py
+      models.py
+      generation/
+      rendering/
+      workspace/
+      manifests/
 
   tests/
 ```
 
-The exact implementation files can evolve, but source folders and manifest outputs should remain stable because later retrieval benchmarks will depend on them.
+The exact implementation files can evolve, but source folders, manifest paths, and the `seed` CLI contract should remain stable because later retrieval benchmarks will depend on them.
 
-## Seed Configuration
+## Domain Shape
 
-The generator should be controlled by a seed config so the workspace can be reproduced and varied.
+V1 simulates a small US/UK-focused insurance brokerage portfolio.
 
-Example shape:
+Defaults:
 
-```yaml
-workspace:
-  random_seed: 42
-  clients: 30
-  carriers: 5
-  years: [2024, 2025, 2026]
-  products:
-    - professional_liability
-    - e_and_o
+- `NB_CUSTOMERS=100`.
+- `NB_FILES_PER_CUSTOMER=10`.
+- Target total: roughly 800 to 1200 files, depending on noise and line mix.
 
-noise:
-  stale_versions_rate: 0.25
-  duplicate_documents_rate: 0.20
-  misnamed_files_rate: 0.15
-  wrong_entity_docs_rate: 0.10
-  missing_loss_history_rate: 0.20
-  contradictory_revenue_rate: 0.20
-  outdated_crm_rate: 0.15
+Portfolio mix:
 
-sources:
-  gmail: true
-  drive: true
-  crm: true
-  carrier_portal: true
-  registry: true
+- E&O / Professional Liability is the target line for future retrieval tasks.
+- The workspace also includes other lines to create realistic distractors:
+  - General Liability;
+  - Cyber Liability;
+  - Property / Business Owner;
+  - Management Liability / D&O.
+
+The generator should not force exactly 10 files per client. Some clients will have fewer files, some more, depending on active lines, renewal year, email activity, duplicates, stale versions, missing documents, and carrier-specific materials.
+
+Locale and terminology:
+
+- English-language artifacts.
+- Fictional US and UK companies.
+- Terms such as `E&O`, `Professional Liability`, `General Liability`, `Cyber Liability`, and `Management Liability`.
+- Dates are normalized in the manifest, even if document text uses US or UK formatting.
+
+## Architecture
+
+V1 uses a staged pipeline behind a simple CLI.
+
+```text
+broker-retrieval-bench seed --force
+        ↓
+ConfigLoader
+        ↓
+EntityFactory
+        ↓
+NoisePlanner
+        ↓
+ContentGenerator(OpenRouter)
+        ↓
+DocumentRenderer
+        ↓
+WorkspaceWriter
+        ↓
+ManifestBuilder + generation_report.md
 ```
 
-V1 should support deterministic generation from `random_seed`.
+Responsibilities:
+
+- `ConfigLoader`: reads environment variables, validates required settings, and applies defaults.
+- `EntityFactory`: creates deterministic clients, carriers, accounts, policies, and source objects.
+- `NoisePlanner`: decides which clients/documents get stale versions, duplicates, misnamed files, missing loss history, and revenue contradictions.
+- `ContentGenerator`: calls OpenRouter concurrently to generate realistic content for each artifact.
+- `DocumentRenderer`: turns validated content into real files: PDF, DOCX, XLSX, CSV, MD/EML.
+- `WorkspaceWriter`: writes files into source-specific folders.
+- `ManifestBuilder`: writes `workspace_manifest.yaml` and `generation_report.md`.
+
+Key principle:
+
+- Python controls IDs, relationships, source placement, dates, versions, and noise labels.
+- OpenRouter generates realistic content only inside those constraints.
 
 ## Core Entities
 
@@ -153,6 +235,7 @@ Fields:
 - `legal_name`
 - `trading_name`
 - `company_number`
+- `jurisdiction`
 - `industry`
 - `declared_activity`
 - `actual_activity`
@@ -170,6 +253,7 @@ Fields:
 - `client_id`
 - `assigned_broker`
 - `renewal_year`
+- `active_lines`
 - `current_carrier`
 - `target_carriers`
 - `crm_status`
@@ -183,6 +267,7 @@ Fields:
 
 - `carrier_id`
 - `name`
+- `market_type`
 - `appetite_notes`
 - `required_fields`
 - `required_documents`
@@ -215,6 +300,7 @@ Fields:
 - `document_id`
 - `source_system`
 - `path`
+- `format`
 - `document_type`
 - `client_id`
 - `account_id`
@@ -322,20 +408,19 @@ Noise examples:
 
 ### Carrier Portal
 
-Purpose: simulate insurer/wholesaler requirements.
+Purpose: simulate insurer/wholesaler requirements without screenshots in V1.
 
 Artifacts:
 
 - requirement documents;
 - forms;
-- screenshots;
 - carrier-specific checklists.
 
 Noise examples:
 
 - generic requirement file vs current carrier-specific requirement;
-- screenshot with missing fields;
-- outdated requirement file in archive.
+- outdated requirement file in archive;
+- similar forms for different lines of insurance.
 
 ### Registry
 
@@ -355,34 +440,125 @@ Noise examples:
 
 ## Document Formats
 
-V1 should generate a practical mix of formats:
+V1 generates real files, not only Markdown placeholders.
 
-- `.md` for emails, notes, and lightweight requirements;
+Included formats:
+
+- `.md` or `.eml` for email threads;
 - `.csv` and `.xlsx` for CRM exports;
 - `.docx` for questionnaires;
 - `.pdf` for policies, loss runs, and registry extracts;
-- `.png` for portal screenshots;
+- `.md` or `.pdf` for carrier requirements;
 - `.yaml` or `.json` for manifests and structured source metadata.
 
-The generator should produce real files, not only Markdown placeholders.
+Excluded formats:
+
+- `.png`;
+- screenshots;
+- scanned PDFs;
+- OCR-only documents.
+
+Renderers:
+
+- `reportlab` for simple text-selectable PDFs;
+- `python-docx` for DOCX;
+- `openpyxl` for XLSX;
+- Python standard library modules for CSV, JSON, Markdown/text, email-like files, and filesystem operations.
+
+## OpenRouter Content Generation
+
+OpenRouter is mandatory in V1.
+
+Environment:
+
+```text
+OPENROUTER_API_KEY
+BROKER_SEED_TEXT_MODEL
+GEN_CONCURRENCY
+```
+
+Behavior:
+
+- `ContentGenerator` calls OpenRouter concurrently with `GEN_CONCURRENCY`.
+- The LLM generates artifact content, not workspace structure.
+- Python owns IDs, dates, relationships, source placement, noise labels, and manifest truth.
+
+Output format:
+
+- Use strict JSON for structured artifacts:
+  - policies;
+  - questionnaires;
+  - loss runs;
+  - registry extracts;
+  - carrier requirements.
+- Use controlled Markdown/text for:
+  - email bodies;
+  - broker notes;
+  - internal CRM notes.
+
+Validation:
+
+- JSON must validate against local Pydantic models.
+- Required fields must be present.
+- Generated content must not contradict the deterministic manifest unless `NoisePlanner` intentionally planned that contradiction.
+- If generation fails after bounded retries, the whole seed command fails strictly.
+
+No fallback templates:
+
+- no silent degraded generation;
+- no mixed "some LLM, some template" dataset.
+
+## Atomicity And Failure Handling
+
+Generation is LLM-dependent and potentially costly, so V1 must avoid silent partial workspaces.
+
+Behavior:
+
+- `broker-retrieval-bench seed` refuses to run if a workspace already exists.
+- `broker-retrieval-bench seed --force` regenerates the workspace.
+- Generation writes first to a staging folder such as `.tmp_workspace_generation/`.
+- If all artifacts, manifest, and report are valid, the staging folder is promoted to canonical outputs:
+  - `synthetic_workspace/`
+  - `manifests/`
+- If any artifact fails after retries:
+  - generation stops;
+  - the staging folder is deleted or marked failed;
+  - the previous canonical workspace is not replaced;
+  - the CLI prints a clear error.
+
+Retries/timeouts:
+
+- OpenRouter calls use bounded retries.
+- Timeouts are explicit.
+- Concurrent generation has a configurable cap via `GEN_CONCURRENCY`.
+
+This makes `seed --force` safer: the old valid workspace should not be destroyed until the new one is complete.
 
 ## Manifest Requirements
 
-The manifest is the most important artifact in V1.
+The manifest is the source of truth for future retrieval tasks.
 
-It must record:
+`manifests/workspace_manifest.yaml` must record:
 
+- generation config:
+  - `random_seed`;
+  - `nb_customers`;
+  - `nb_files_per_customer`;
+  - `text_model`;
+  - timestamps;
 - all generated clients;
 - all generated accounts;
 - all generated carriers;
 - all generated policies;
+- all generated CRM records;
+- all generated email threads;
 - all generated documents;
-- all email threads and attachment relationships;
-- all duplicates and duplicate source relationships;
+- all email attachment relationships;
+- all duplicate and duplicate-source relationships;
 - all stale/current version relationships;
 - all distractor documents;
 - all noise tags;
-- source paths.
+- all source paths.
 
 Example document entry:
 
@@ -390,23 +566,47 @@ Example document entry:
 - document_id: doc_policy_novasys_2026_current
   source_system: drive
   path: synthetic_workspace/drive/clients/novasys/policies/eo_policy_2026_current.pdf
+  format: pdf
   document_type: policy
   client_id: client_novasys
   account_id: acct_novasys_2026
   carrier_id: carrier_harbor_mutual
   policy_id: pol_novasys_2026
+  version_id: v2026_current
   is_current_version: true
   is_duplicate_of: null
   is_distractor: false
   noise_tags: []
+  content_summary: Current E&O policy for 2026 renewal.
 ```
+
+## Generation Report
+
+`manifests/generation_report.md` must be human-readable and useful for GitHub and Article 3.
+
+It should include:
+
+- number of clients;
+- total files;
+- files by source;
+- files by format;
+- clients by insurance line;
+- stale versions count;
+- duplicates count;
+- misnamed files count;
+- missing loss history count;
+- contradictory revenue count;
+- OpenRouter model used;
+- random seed;
+- generation duration;
+- concurrency.
 
 ## Generation Flow
 
-The generator should follow a staged process:
+The generator follows a staged process:
 
 ```text
-seed_config
+config
   ↓
 generate carriers
   ↓
@@ -414,42 +614,59 @@ generate clients and broker accounts
   ↓
 generate policies, CRM records, and carrier requirements
   ↓
-generate source-specific artifacts
+plan source-specific artifacts
   ↓
 inject noise
   ↓
-write workspace files
+generate artifact content with OpenRouter
   ↓
-write manifest and generation report
+render files
+  ↓
+write staged workspace files
+  ↓
+validate files and manifest
+  ↓
+promote staged workspace
+  ↓
+write generation report
 ```
 
-LLM generation can be used to create plausible text content, but the workspace structure and metadata should be controlled by deterministic code.
+The LLM should not generate the whole workspace in one prompt. It generates realistic text for specific artifacts after deterministic code has already decided the facts, IDs, dates, relationships, and noise.
 
-## LLM Use In Seeding
+## Testing Requirements
 
-The LLM should not generate the whole workspace in one prompt.
+V1 tests focus on generation integrity, not retrieval.
 
-Recommended pattern:
+Core tests:
 
-- deterministic code creates entities, IDs, relationships, dates, and noise decisions;
-- the LLM generates realistic text for specific artifacts;
-- generated text is validated before writing files;
-- if LLM generation fails, deterministic fallback templates produce valid artifacts.
+- config environment parsing works and fails clearly when required env vars are missing;
+- `seed` refuses to overwrite an existing workspace;
+- `seed --force` uses staging and promotes only on success;
+- generated manifest schema is valid;
+- every manifest document path exists;
+- every generated file is represented in the manifest;
+- every duplicate points to an existing original;
+- every stale/current relationship is coherent;
+- generated file counts are within an expected tolerance around `NB_CUSTOMERS * NB_FILES_PER_CUSTOMER`;
+- sample PDF, DOCX, and XLSX files can be opened/read by test utilities.
 
-This keeps the workspace reproducible and prevents the manifest from drifting away from generated files.
+Tests should mock OpenRouter calls where possible. Full generation with a real model can be treated as an integration run, not a normal unit test.
 
 ## V1 Success Criteria
 
 V1 is successful when:
 
-- the repo can generate a synthetic workspace from a seed config;
+- one command generates a complete canonical workspace;
 - generated files are separated by source system;
 - generated files include multiple real formats;
+- no images/OCR complexity exists in V1;
+- OpenRouter content is validated before rendering;
 - the workspace contains realistic noise;
 - every generated document appears in the manifest;
 - duplicates, stale versions, and distractors are explicitly labeled;
-- generation is deterministic for a fixed seed, except for optional LLM text content when explicitly enabled;
-- the workspace is rich enough to define retrieval tasks later.
+- generation is reproducible at the structure/manifest level for a fixed seed;
+- `generation_report.md` gives a clear summary for GitHub and Article 3;
+- the manifest is reliable enough to define retrieval tasks in the next phase.
 
 ## Non-Goals And Deferrals
 
@@ -461,6 +678,9 @@ The following should wait until the next phase:
 - model answer generation;
 - MCP wrappers;
 - write tools;
+- image generation;
+- screenshots;
+- OCR or scanned PDFs;
 - permission simulation beyond basic metadata fields.
 
 ## Article 3 Connection
