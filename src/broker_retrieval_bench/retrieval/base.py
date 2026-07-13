@@ -6,6 +6,7 @@ from typing import Callable, Protocol
 
 from broker_retrieval_bench.indexing.manifest_loader import ManifestData
 from broker_retrieval_bench.retrieval.bm25 import BM25Retriever
+from broker_retrieval_bench.retrieval.hybrid_retriever import HybridRetriever
 from broker_retrieval_bench.retrieval.models import MetadataFilters, RetrievedDocument
 from broker_retrieval_bench.retrieval.vector_retriever import VectorRetriever
 
@@ -20,6 +21,7 @@ class Retriever(Protocol):
 STRATEGIES: dict[str, Callable[[Path, ManifestData], Retriever]] = {
     "bm25": lambda index_path, manifest: BM25Retriever(index_path, manifest),
     "vector": lambda index_path, manifest: VectorRetriever(index_path, manifest),
+    "hybrid": lambda index_path, manifest: HybridRetriever(index_path, manifest),
 }
 
 

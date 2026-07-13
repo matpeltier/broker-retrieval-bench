@@ -27,4 +27,4 @@ def test_get_retriever_unknown(tmp_path):
 
 
 def test_strategies_registered():
-    assert set(STRATEGIES.keys()) == {"bm25", "vector"}
+    assert set(STRATEGIES.keys()) == {"bm25", "vector", "hybrid"}
