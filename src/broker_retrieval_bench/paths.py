@@ -35,5 +35,7 @@ def client_folder(client_id: str) -> str:
 INDEXES_DIR = "indexes"
 SQLITE_INDEX_DIR = "indexes/sqlite"
 SQLITE_INDEX_PATH = "indexes/sqlite/broker_workspace.db"
+FAISS_INDEX_DIR = "indexes/faiss"
 RUNS_DIR = "runs"
 RETRIEVAL_RUNS_DIR = "runs/retrieval"
+RETRIEVAL_COMPARISONS_DIR = "runs/retrieval_comparisons"
