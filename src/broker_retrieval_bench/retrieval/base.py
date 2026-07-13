@@ -1,0 +1,40 @@
+"""Retriever protocol and strategy registry."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, Protocol
+
+from broker_retrieval_bench.indexing.manifest_loader import ManifestData
+from broker_retrieval_bench.retrieval.bm25 import BM25Retriever
+from broker_retrieval_bench.retrieval.models import MetadataFilters, RetrievedDocument
+
+
+class Retriever(Protocol):
+    strategy: str
+
+    def retrieve(self, query: str, filters: MetadataFilters, top_k: int) -> list[RetrievedDocument]:
+        ...
+
+
+STRATEGIES: dict[str, Callable[[Path, ManifestData], Retriever]] = {
+    "bm25": lambda index_path, manifest: BM25Retriever(index_path, manifest),
+}
+
+
+def get_retriever(strategy: str, index_path: Path, manifest: ManifestData) -> Retriever:
+    """Return a retriever for the requested strategy.
+
+    Args:
+        strategy: Name of the retrieval strategy.
+        index_path: Path to the SQLite index file (for bm25).
+        manifest: Loaded workspace manifest.
+
+    Raises:
+        ValueError: If the strategy is not registered.
+    """
+    if strategy not in STRATEGIES:
+        raise ValueError(
+            f"Unknown retrieval strategy: {strategy!r}. "
+            f"Available: {list(STRATEGIES.keys())}"
+        )
+    return STRATEGIES[strategy](index_path, manifest)
