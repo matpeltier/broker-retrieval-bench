@@ -9,6 +9,10 @@ MANIFEST_PATH = f"{MANIFESTS_DIR}/workspace_manifest.yaml"
 REPORT_PATH = f"{MANIFESTS_DIR}/generation_report.md"
 STAGING_DIR = ".tmp_workspace_generation"
 
+GOLD_DIR = "gold"
+GOLD_TASKS_PATH = f"{GOLD_DIR}/retrieval_tasks.yaml"
+GOLD_REPORT_PATH = f"{GOLD_DIR}/task_generation_report.md"
+
 _SOURCE_SUBDIR = {
     SourceSystem.GMAIL: "gmail",
     SourceSystem.DRIVE: "drive",

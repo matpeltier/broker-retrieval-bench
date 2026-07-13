@@ -18,6 +18,7 @@ class Config(BaseModel):
     random_seed: int = 42
     gen_concurrency: int = 5
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    nb_retrieval_tasks: int = 50
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -43,4 +44,5 @@ class Config(BaseModel):
             nb_files_per_customer=_get_int("NB_FILES_PER_CUSTOMER", 10),
             random_seed=_get_int("RANDOM_SEED", 42),
             gen_concurrency=_get_int("GEN_CONCURRENCY", 5),
+            nb_retrieval_tasks=_get_int("NB_RETRIEVAL_TASKS", 50),
         )
