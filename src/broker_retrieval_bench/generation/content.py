@@ -73,7 +73,7 @@ class ContentGenerator:
             "Authorization": f"Bearer {workspace.config.openrouter_api_key}",
             "Content-Type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=timeout, headers=headers) as client:
+        async with httpx.AsyncClient(base_url=workspace.config.openrouter_base_url, timeout=timeout, headers=headers) as client:
             async def run(doc: Document):
                 async with sem:
                     await ContentGenerator._generate_one(client, doc, workspace)
