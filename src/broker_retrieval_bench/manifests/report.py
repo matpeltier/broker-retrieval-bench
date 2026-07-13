@@ -30,6 +30,8 @@ def build_report(ws: Workspace, manifest: dict, duration_s: float) -> str:
     lines += [f"- {k}: {v}" for k, v in sorted(by_source.items())]
     lines.append("\n## Files by format")
     lines += [f"- {k}: {v}" for k, v in sorted(by_format.items())]
+    lines.append("\n## Files by document type")
+    lines += [f"- {k}: {v}" for k, v in sorted(by_type.items())]
     lines.append("\n## Clients by insurance line")
     lines += [f"- {k}: {v}" for k, v in sorted(lines_clients.items())]
     lines.append("\n## Noise summary")

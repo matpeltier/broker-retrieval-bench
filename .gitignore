@@ -1,2 +1,10 @@
 docs
 .DS_STORE
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.tmp_workspace_generation/

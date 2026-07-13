@@ -40,13 +40,12 @@ class WorkspaceWriter:
                         raise WorkspaceValidationError(f"orphan file not in manifest: {rel}")
 
     @staticmethod
-    def promote(staging_root: Path, force: bool = False) -> None:
-        cwd = Path.cwd()
+    def promote(staging_root: Path, dest_root: Path, force: bool = False) -> None:
         for sub in (WORKSPACE_DIR, MANIFESTS_DIR):
             src = staging_root / sub
             if not src.exists():
                 continue
-            dst = cwd / sub
+            dst = dest_root / sub
             if dst.exists():
                 if not force:
                     raise WorkspaceValidationError(f"destination already exists: {dst}")

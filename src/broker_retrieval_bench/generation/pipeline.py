@@ -36,24 +36,20 @@ def run_seed(config: Config, force: bool = False, workspace_root: Path | None = 
     staging = root / STAGING_DIR
     if staging.exists():
         shutil.rmtree(staging)
+    duration = time.perf_counter() - started
     try:
         WorkspaceWriter.write_to_staging(ws, staging)
-
-        # write manifest + report into staging manifests dir, then validate incl. manifest files
-        ManifestBuilder.write(ws, staging / MANIFESTS_DIR)
+        ManifestBuilder.write(ws, staging / MANIFESTS_DIR, duration_s=duration)
         # add the two manifest files into the workspace doc list for validation symmetry
         WorkspaceWriter.validate(staging, _augment_with_manifest_docs(ws, staging))
 
-        # promote
-        WorkspaceWriter.promote(staging, force=force)
+        # promote is the last guarded step
+        WorkspaceWriter.promote(staging, dest_root=root, force=force)
     except Exception:
         # Spec atomicity: on any failure after retries, delete the staging folder; the
         # previous canonical workspace is untouched (promotion is the last step above).
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    duration = time.perf_counter() - started
-    # rewrite manifest + report at the canonical location with the real run duration
-    ManifestBuilder.write(ws, root / MANIFESTS_DIR, duration_s=duration)
     return ws_path
 
 

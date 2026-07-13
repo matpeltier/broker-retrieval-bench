@@ -99,6 +99,7 @@ class NoisePlanner:
                 DocumentFormat.YAML, DocumentType.CRM_RECORD, client.client_id, acct.account_id,
                 noise_tags=(["contradictory_revenue"] if contradict else []),
                 summary="CRM account record" + (" (stale revenue)" if contradict else "") + ".",
+                payload=crm.model_dump(mode="json"),
             ))
             export_is_xlsx = rng.random() < 0.5
             export_ext = "xlsx" if export_is_xlsx else "csv"
@@ -109,6 +110,7 @@ class NoisePlanner:
                 DocumentType.CRM_EXPORT, client.client_id, acct.account_id,
                 noise_tags=(["contradictory_revenue"] if contradict else []),
                 summary="CRM portfolio export row.",
+                payload={"rows": [crm.model_dump(mode="json")]},
             ))
 
             # --- Registry extract (PDF): parent vs subsidiary noise ---
@@ -172,14 +174,14 @@ class NoisePlanner:
 def _doc(document_id, source, path, fmt, dtype, client_id, account_id,
          carrier_id=None, policy_id=None, version_id=None, is_current=True,
          effective=None, expiry=None, created=None, is_duplicate_of=None,
-         is_distractor=False, noise_tags=None, summary="") -> Document:
+         is_distractor=False, noise_tags=None, summary="", payload=None) -> Document:
     return Document(
         document_id=document_id, source_system=source, path=path, format=fmt,
         document_type=dtype, client_id=client_id, account_id=account_id,
         carrier_id=carrier_id, policy_id=policy_id, version_id=version_id,
         is_current_version=is_current, effective_date=effective, expiry_date=expiry,
         created_at=created, is_duplicate_of=is_duplicate_of, is_distractor=is_distractor,
-        noise_tags=noise_tags or [], content_summary=summary,
+        noise_tags=noise_tags or [], content_summary=summary, payload=payload,
     )
 
 

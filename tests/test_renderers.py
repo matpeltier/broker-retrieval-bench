@@ -70,3 +70,30 @@ def test_render_csv(tmp_path):
     p = tmp_path / "e.csv"
     render(p, d)
     assert "client,revenue" in p.read_text()
+
+
+def test_crm_docs_render_populated(tmp_path, base_env):
+    from broker_retrieval_bench.config import Config
+    from broker_retrieval_bench.generation.entities import EntityFactory
+    from broker_retrieval_bench.generation.noise import NoisePlanner
+    from broker_retrieval_bench.models import DocumentType
+    from broker_retrieval_bench.rendering import render
+    from openpyxl import load_workbook
+
+    cfg = Config.from_env({**base_env, "NB_CUSTOMERS": "3"})
+    ws = NoisePlanner.plan(EntityFactory.create(cfg))
+    crm_rec = next(d for d in ws.documents if d.document_type == DocumentType.CRM_RECORD)
+    crm_exp = next(d for d in ws.documents if d.document_type == DocumentType.CRM_EXPORT)
+
+    render(tmp_path / crm_rec.path, crm_rec)
+    render(tmp_path / crm_exp.path, crm_exp)
+
+    yaml_text = (tmp_path / crm_rec.path).read_text()
+    assert yaml_text.strip() != "{}", "CRM record YAML must not be empty"
+    assert "revenue" in yaml_text and "account_id" in yaml_text
+
+    wb = load_workbook(tmp_path / crm_exp.path)
+    sheet = wb.active
+    assert sheet.max_row >= 1, "CRM export must have at least a header row"
+    all_cells = [c.value for row in sheet.iter_rows() for c in row]
+    assert "(empty)" not in all_cells

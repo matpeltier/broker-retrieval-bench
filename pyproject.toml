@@ -35,4 +35,4 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.setuptools.package-data]
-broker_retrieval_bench = []
+broker_retrieval_bench = ["seed/prompts/*.md"]
