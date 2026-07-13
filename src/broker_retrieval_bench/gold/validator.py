@@ -68,7 +68,6 @@ class TaskValidator:
 
     @staticmethod
     def _account_lobs(workspace: Workspace) -> dict[str, set[str]]:
-        client_accounts = {a.account_id: a.client_id for a in workspace.accounts}
         out: dict[str, set[str]] = {}
         for p in workspace.policies:
             for account in workspace.accounts:

@@ -7,9 +7,6 @@ from pathlib import Path
 from broker_retrieval_bench.gold.models import GoldDataset
 from broker_retrieval_bench.gold.normalization import EO_SLUG
 
-_STALE_TAGS = {"stale_version"}
-_WRONG_ENTITY_TAGS = {"wrong_entity"}
-
 
 def render_task_generation_report(dataset: GoldDataset) -> str:
     tasks = dataset.tasks

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from broker_retrieval_bench.gold.models import GoldDataset, RetrievalTask, load_tasks
 
@@ -33,12 +34,12 @@ def test_retrieval_task_required_fields():
 
 
 def test_retrieval_task_rejects_invalid_family():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         _task(task_family="not_a_family")
 
 
 def test_retrieval_task_rejects_empty_required():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         _task(required_documents=[])
 
 
