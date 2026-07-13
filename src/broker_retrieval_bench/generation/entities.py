@@ -1,9 +1,12 @@
 """Deterministic generation of carriers, clients, and broker accounts."""
 from __future__ import annotations
 
+from datetime import date, datetime
+
 from broker_retrieval_bench.config import Config
 from broker_retrieval_bench.models import (
-    BrokerAccount, Carrier, ClientCompany, Workspace,
+    BrokerAccount, Carrier, ClientCompany, CRMRecord, EmailMessage,
+    EmailThread, Policy, Workspace,
 )
 from broker_retrieval_bench.rng import make_rng
 
@@ -99,6 +102,54 @@ class EntityFactory:
                 renewal_year=renewal_year, active_lines=lines, current_carrier=current,
                 target_carriers=targets, crm_status=rng.choice(["active", "active", "renewing", "lapsed"]),
                 internal_notes="",
+            ))
+
+        # --- Policies (current + prior year) per active line ---
+        client_by_id = {c.client_id: c for c in ws.clients}
+        for acct in ws.accounts:
+            client = client_by_id[acct.client_id]
+            for line in acct.active_lines:
+                for year_offset, label in ((0, "current"), (-1, "prior")):
+                    eff_year = acct.renewal_year + year_offset
+                    pol_id = f"pol_{acct.client_id}_{line}_{eff_year}".replace(" ", "_").replace("&", "and").lower()
+                    ws.policies.append(Policy(
+                        policy_id=pol_id, client_id=acct.client_id, carrier_id=acct.current_carrier,
+                        product=line, effective_date=date(eff_year, 1, 1), expiry_date=date(eff_year, 12, 31),
+                        limits={"each_claim": rng.choice([1_000_000, 2_000_000, 5_000_000]),
+                                "aggregate": rng.choice([2_000_000, 4_000_000, 10_000_000])},
+                        deductible=rng.choice([5_000, 10_000, 25_000]),
+                        retroactive_date=date(eff_year - 2, 1, 1) if line in ("E&O", "Management Liability") else None,
+                        is_current_version=(label == "current"), version_label=label,
+                    ))
+
+        # --- CRM records ---
+        for acct in ws.accounts:
+            client = client_by_id[acct.client_id]
+            ws.crm_records.append(CRMRecord(
+                crm_record_id=f"crm_{acct.account_id}", client_id=acct.client_id, account_id=acct.account_id,
+                revenue=client.annual_revenue, employee_count=client.employee_count,
+                declared_activity=client.declared_activity,
+                renewal_date=date(acct.renewal_year, 12, 31),
+                last_contact_date=date(acct.renewal_year - 1, rng.randint(1, 12), rng.randint(1, 28)),
+                notes="", source_freshness="fresh",
+            ))
+
+        # --- Email threads (renewal kickoff) ---
+        for acct in ws.accounts:
+            client = client_by_id[acct.client_id]
+            created = datetime(acct.renewal_year - 1, rng.randint(1, 12), rng.randint(1, 28), 10, 0)
+            ws.email_threads.append(EmailThread(
+                thread_id=f"thread_{acct.account_id}", client_id=acct.client_id, account_id=acct.account_id,
+                subject=f"{acct.renewal_year} renewal — {client.legal_name} ({', '.join(acct.active_lines)})",
+                participants=[acct.assigned_broker, "underwriting@" + acct.current_carrier.replace("carrier_", "") + ".example.com"],
+                messages=[EmailMessage(
+                    message_id=f"msg_{acct.account_id}_1",
+                    **{"from": acct.assigned_broker.lower().replace(" ", ".") + "@broker.example.com"},
+                    to=["underwriting@example.com"], date=created,
+                    body=f"Hi, kicking off the {acct.renewal_year} renewal for {client.legal_name}. "
+                         f"Please advise on requirements for {', '.join(acct.active_lines)}.",
+                )],
+                attachment_document_ids=[], created_at=created, updated_at=created,
             ))
 
         return ws
