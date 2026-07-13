@@ -29,3 +29,11 @@ def source_dir(source: SourceSystem) -> str:
 def client_folder(client_id: str) -> str:
     slug = client_id.removeprefix("client_")
     return f"{source_dir(SourceSystem.DRIVE)}/clients/{slug}"
+
+
+# Spec 3 additions
+INDEXES_DIR = "indexes"
+SQLITE_INDEX_DIR = "indexes/sqlite"
+SQLITE_INDEX_PATH = "indexes/sqlite/broker_workspace.db"
+RUNS_DIR = "runs"
+RETRIEVAL_RUNS_DIR = "runs/retrieval"
