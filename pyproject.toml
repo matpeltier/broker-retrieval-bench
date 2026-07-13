@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "broker-retrieval-bench"
+version = "0.1.0"
+description = "Synthetic brokerage information-system generator for retrieval benchmarks."
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.6",
+  "click>=8.1",
+  "httpx>=0.27",
+  "PyYAML>=6.0",
+  "reportlab>=4.0",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.23",
+]
+
+[project.scripts]
+broker-retrieval-bench = "broker_retrieval_bench.cli:cli"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.setuptools.package-data]
+broker_retrieval_bench = []
