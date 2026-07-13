@@ -2,6 +2,7 @@ from pathlib import Path
 
 from broker_retrieval_bench.models import Document, DocumentFormat, DocumentType, SourceSystem
 from broker_retrieval_bench.rendering import text as textrender
+from broker_retrieval_bench.rendering import render
 
 
 def _doc(fmt, dtype, **kw):
@@ -29,3 +30,43 @@ def test_write_yaml(tmp_path):
     p = tmp_path / "r.yaml"
     textrender.write_yaml(p, d)
     assert "a: 1" in p.read_text()
+
+
+def _assert_pdf_openable(p):
+    assert p.read_bytes()[:4] == b"%PDF"
+
+
+def test_render_pdf(tmp_path):
+    d = _doc(DocumentFormat.PDF, DocumentType.POLICY,
+             text="Policy schedule for Acme Ltd. Limits 1M/2M.")
+    p = tmp_path / "pol.pdf"
+    render(p, d)
+    assert p.exists() and p.stat().st_size > 0
+    _assert_pdf_openable(p)
+
+
+def test_render_docx(tmp_path):
+    d = _doc(DocumentFormat.DOCX, DocumentType.QUESTIONNAIRE, text="Renewal questionnaire answers.")
+    p = tmp_path / "q.docx"
+    render(p, d)
+    import docx
+    opened = docx.Document(str(p))
+    assert opened.paragraphs[0].text.startswith("Renewal")
+
+
+def test_render_xlsx(tmp_path):
+    d = _doc(DocumentFormat.XLSX, DocumentType.CRM_EXPORT,
+             payload={"rows": [{"client": "Acme", "revenue": 5}, {"client": "Beta", "revenue": 3}]})
+    p = tmp_path / "e.xlsx"
+    render(p, d)
+    from openpyxl import load_workbook
+    wb = load_workbook(p)
+    assert wb.active.max_row >= 3
+
+
+def test_render_csv(tmp_path):
+    d = _doc(DocumentFormat.CSV, DocumentType.CRM_EXPORT,
+             payload={"rows": [{"client": "Acme", "revenue": 5}]})
+    p = tmp_path / "e.csv"
+    render(p, d)
+    assert "client,revenue" in p.read_text()
