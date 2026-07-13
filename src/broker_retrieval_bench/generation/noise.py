@@ -15,6 +15,7 @@ class NoisePlanner:
         ws = ws.model_copy(deep=True)
         rng = make_rng(ws.config.random_seed + 1)
         docs: list[Document] = []
+        created_req_paths: set[str] = set()
 
         # index prior policies by client+product for stale-version pairing
         for acct in ws.accounts:
@@ -39,7 +40,7 @@ class NoisePlanner:
                 # --- Stale prior policy, sometimes MISNAMED as "final" ---
                 if prior is not None:
                     misnamed = rng.random() < 0.4
-                    fname = f"final_policy_{prior.effective_date.year}.pdf" if misnamed else (
+                    fname = f"final_{_fn(line)}_policy_{prior.effective_date.year}.pdf" if misnamed else (
                         f"{_fn(line)}_policy_{prior.effective_date.year}_old.pdf")
                     docs.append(_doc(
                         f"doc_policy_{prior.policy_id}_stale", SourceSystem.DRIVE,
@@ -61,7 +62,7 @@ class NoisePlanner:
                 else:
                     docs.append(_doc(
                         f"doc_lossrun_missing_{acct.account_id}_{line}", SourceSystem.CRM,
-                        f"{source_dir(SourceSystem.CRM)}/records/{acct.account_id}_missing_lossrun.md",
+                        f"{source_dir(SourceSystem.CRM)}/records/{acct.account_id}_missing_lossrun_{_fn(line)}.md",
                         DocumentFormat.MD, DocumentType.NOTE, client.client_id, acct.account_id,
                         noise_tags=["missing_loss_history"],
                         summary=f"CRM note: loss run for {line} not yet received.",
@@ -103,7 +104,7 @@ class NoisePlanner:
             export_ext = "xlsx" if export_is_xlsx else "csv"
             docs.append(_doc(
                 f"doc_crm_export_{acct.account_id}", SourceSystem.CRM,
-                f"{source_dir(SourceSystem.CRM)}/exports/{acct.renewal_year}_export.{export_ext}",
+                f"{source_dir(SourceSystem.CRM)}/exports/{acct.account_id}_export.{export_ext}",
                 DocumentFormat.XLSX if export_is_xlsx else DocumentFormat.CSV,
                 DocumentType.CRM_EXPORT, client.client_id, acct.account_id,
                 noise_tags=(["contradictory_revenue"] if contradict else []),
@@ -123,17 +124,25 @@ class NoisePlanner:
             ))
 
             # --- Carrier requirements (MD): generic vs current-carrier specific, sometimes outdated ---
+            # Requirements are per-carrier (or one shared generic doc); many accounts legitimately share
+            # the same file. Emit each distinct path ONCE to avoid render-time overwrites and redundant
+            # generation. The rng.random() draw still happens every account so the RNG stream — and thus
+            # determinism — is unchanged.
             generic = rng.random() < 0.3
-            docs.append(_doc(
-                f"doc_carrier_req_{acct.account_id}_{'generic' if generic else current.carrier_id}",
-                SourceSystem.CARRIER_PORTAL,
+            req_path = (
                 f"{source_dir(SourceSystem.CARRIER_PORTAL)}/requirements/"
-                f"{'generic_eo_requirements.md' if generic else current.carrier_id + '_eo_requirements.md'}",
-                DocumentFormat.MD, DocumentType.CARRIER_REQUIREMENTS, client.client_id, acct.account_id,
-                current.carrier_id, noise_tags=(["outdated_requirements"] if generic else []),
-                summary=("Generic (not carrier-specific) E&O requirements." if generic
-                         else f"{current.carrier_id} E&O submission requirements."),
-            ))
+                f"{'generic_eo_requirements.md' if generic else current.carrier_id + '_eo_requirements.md'}"
+            )
+            if req_path not in created_req_paths:
+                created_req_paths.add(req_path)
+                docs.append(_doc(
+                    f"doc_carrier_req_{'generic' if generic else current.carrier_id}",
+                    SourceSystem.CARRIER_PORTAL, req_path,
+                    DocumentFormat.MD, DocumentType.CARRIER_REQUIREMENTS, client.client_id, acct.account_id,
+                    current.carrier_id, noise_tags=(["outdated_requirements"] if generic else []),
+                    summary=("Generic (not carrier-specific) E&O requirements." if generic
+                             else f"{current.carrier_id} E&O submission requirements."),
+                ))
 
             # --- Email thread doc (MD) + duplicate attachment of the current policy in Gmail ---
             thread = next((t for t in ws.email_threads if t.account_id == acct.account_id), None)

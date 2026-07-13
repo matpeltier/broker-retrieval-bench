@@ -45,3 +45,15 @@ def test_file_count_within_tolerance(base_env):
     target = 20 * 10
     # generous tolerance because noise adds/removes files
     assert target * 0.3 <= len(ws.documents) <= target * 3.0
+
+
+def test_all_document_paths_are_unique(base_env):
+    # Every Document must map to a distinct filesystem path; otherwise rendering
+    # overwrites one document with another and the manifest can no longer be the
+    # source of truth. Verified at production scale (N=100, seed 42).
+    cfg = Config.from_env({**base_env, "NB_CUSTOMERS": "100"})
+    ws = NoisePlanner.plan(EntityFactory.create(cfg))
+    paths = [d.path for d in ws.documents]
+    assert len(set(paths)) == len(paths), (
+        f"{len(paths) - len(set(paths))} duplicate document path(s) detected"
+    )
