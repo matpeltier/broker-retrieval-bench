@@ -1,0 +1,27 @@
+"""Canonical path layout for the generated workspace."""
+from __future__ import annotations
+
+from broker_retrieval_bench.models import SourceSystem
+
+WORKSPACE_DIR = "synthetic_workspace"
+MANIFESTS_DIR = "manifests"
+MANIFEST_PATH = f"{MANIFESTS_DIR}/workspace_manifest.yaml"
+REPORT_PATH = f"{MANIFESTS_DIR}/generation_report.md"
+STAGING_DIR = ".tmp_workspace_generation"
+
+_SOURCE_SUBDIR = {
+    SourceSystem.GMAIL: "gmail",
+    SourceSystem.DRIVE: "drive",
+    SourceSystem.CRM: "crm",
+    SourceSystem.CARRIER_PORTAL: "carrier_portal",
+    SourceSystem.REGISTRY: "registry",
+}
+
+
+def source_dir(source: SourceSystem) -> str:
+    return f"{WORKSPACE_DIR}/{_SOURCE_SUBDIR[source]}"
+
+
+def client_folder(client_id: str) -> str:
+    slug = client_id.removeprefix("client_")
+    return f"{source_dir(SourceSystem.DRIVE)}/clients/{slug}"
