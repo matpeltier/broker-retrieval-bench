@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from broker_retrieval_bench.models import Workspace
-from broker_retrieval_bench.paths import MANIFESTS_DIR, WORKSPACE_DIR
+from broker_retrieval_bench.paths import GOLD_DIR, MANIFESTS_DIR, WORKSPACE_DIR
 from broker_retrieval_bench.rendering import render
 
 
@@ -42,7 +42,7 @@ class WorkspaceWriter:
     @staticmethod
     def promote(staging_root: Path, force: bool = False) -> None:
         cwd = Path.cwd()
-        for sub in (WORKSPACE_DIR, MANIFESTS_DIR):
+        for sub in (WORKSPACE_DIR, MANIFESTS_DIR, GOLD_DIR):
             src = staging_root / sub
             if not src.exists():
                 continue

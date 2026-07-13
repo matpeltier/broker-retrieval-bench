@@ -32,4 +32,7 @@ def seed(force: bool) -> None:
     except ContentGenerationError as exc:
         click.echo(f"Generation failed: {exc}", err=True)
         sys.exit(1)
-    click.echo("Workspace generated at synthetic_workspace/ and manifests/workspace_manifest.yaml.")
+    click.echo(
+        "Workspace generated at synthetic_workspace/, manifests/workspace_manifest.yaml, "
+        "and gold/retrieval_tasks.yaml."
+    )

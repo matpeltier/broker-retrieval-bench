@@ -10,9 +10,11 @@ from broker_retrieval_bench.config import Config
 from broker_retrieval_bench.generation.content import ContentGenerator
 from broker_retrieval_bench.generation.entities import EntityFactory
 from broker_retrieval_bench.generation.noise import NoisePlanner
+from broker_retrieval_bench.gold import GoldGenerationError, GoldTaskGenerator
+from broker_retrieval_bench.gold.writer import GoldWriteError, write_gold
 from broker_retrieval_bench.manifests.manifest import ManifestBuilder
 from broker_retrieval_bench.models import Workspace
-from broker_retrieval_bench.paths import MANIFESTS_DIR, STAGING_DIR, WORKSPACE_DIR
+from broker_retrieval_bench.paths import GOLD_DIR, MANIFESTS_DIR, STAGING_DIR, WORKSPACE_DIR
 from broker_retrieval_bench.workspace.writer import WorkspaceWriter
 
 
@@ -24,7 +26,8 @@ def run_seed(config: Config, force: bool = False, workspace_root: Path | None = 
     root = workspace_root or Path.cwd()
     ws_path = root / WORKSPACE_DIR
     manifest_path = root / MANIFESTS_DIR / "workspace_manifest.yaml"
-    if (ws_path.exists() or manifest_path.exists()) and not force:
+    gold_tasks_path = root / GOLD_DIR / "retrieval_tasks.yaml"
+    if (ws_path.exists() or manifest_path.exists() or gold_tasks_path.exists()) and not force:
         raise SeedError(
             "Workspace already exists. Use `broker-retrieval-bench seed --force` to regenerate.")
 
@@ -41,6 +44,16 @@ def run_seed(config: Config, force: bool = False, workspace_root: Path | None = 
 
         # write manifest + report into staging manifests dir, then validate incl. manifest files
         ManifestBuilder.write(ws, staging / MANIFESTS_DIR)
+
+        # generate gold retrieval tasks atomically in staging
+        try:
+            dataset = GoldTaskGenerator().generate(
+                ws, requested_count=config.nb_retrieval_tasks, seed=config.random_seed
+            )
+            write_gold(dataset, staging / GOLD_DIR)
+        except (GoldGenerationError, GoldWriteError, OSError) as exc:
+            raise SeedError(f"gold generation failed: {exc}") from exc
+
         # add the two manifest files into the workspace doc list for validation symmetry
         WorkspaceWriter.validate(staging, _augment_with_manifest_docs(ws, staging))
 
