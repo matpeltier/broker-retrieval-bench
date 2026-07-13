@@ -1,0 +1,10 @@
+# Static documentation of seed defaults. Environment variables override these.
+# See docs/specs/synthetic-brokerage-workspace-v1.md.
+defaults:
+  NB_CUSTOMERS: 100
+  NB_FILES_PER_CUSTOMER: 10
+  RANDOM_SEED: 42
+  GEN_CONCURRENCY: 5
+required:
+  - OPENROUTER_API_KEY
+  - BROKER_SEED_TEXT_MODEL
