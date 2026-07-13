@@ -36,12 +36,11 @@ def test_validate_detects_missing_file(tmp_path, base_env):
         WorkspaceWriter.validate(staging, ws)
 
 
-def test_promote_moves_to_canonical(tmp_path, base_env, monkeypatch):
+def test_promote_moves_to_canonical(tmp_path, base_env):
     env = {**base_env, "NB_CUSTOMERS": "2"}
     ws = _fake_content(NoisePlanner.plan(EntityFactory.create(Config.from_env(env))))
     staging = tmp_path / "stage"
     WorkspaceWriter.write_to_staging(ws, staging)
-    monkeypatch.chdir(tmp_path)
-    WorkspaceWriter.promote(staging, force=True)
+    WorkspaceWriter.promote(staging, dest_root=tmp_path, force=True)
     assert (tmp_path / "synthetic_workspace").exists()
     assert not staging.exists()

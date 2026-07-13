@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
+from importlib.resources import files
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from broker_retrieval_bench.models import Document, DocumentType, Workspace
 
-PROMPTS_DIR = Path(__file__).resolve().parents[3] / "seed" / "prompts"
+PROMPTS_DIR = files("broker_retrieval_bench") / "seed" / "prompts"
 
 _MAX_RETRIES = 3
 _TIMEOUT = 60.0
@@ -19,6 +19,8 @@ _STRUCTURED = {
     DocumentType.POLICY, DocumentType.LOSS_RUN, DocumentType.QUESTIONNAIRE,
     DocumentType.REGISTRY_EXTRACT, DocumentType.CARRIER_REQUIREMENTS,
 }
+
+_PREFILLED = {DocumentType.CRM_RECORD, DocumentType.CRM_EXPORT}
 
 
 class ContentGenerationError(Exception):
@@ -77,7 +79,8 @@ class ContentGenerator:
             async def run(doc: Document):
                 async with sem:
                     await ContentGenerator._generate_one(client, doc, workspace)
-            await asyncio.gather(*(run(d) for d in workspace.documents))
+            to_generate = [d for d in workspace.documents if d.document_type not in _PREFILLED]
+            await asyncio.gather(*(run(d) for d in to_generate))
         return workspace
 
     @staticmethod
@@ -97,7 +100,7 @@ class ContentGenerator:
                 else:
                     doc.text = content
                 return
-            except (ValidationError, json.JSONDecodeError, ContentGenerationError, httpx.HTTPError) as exc:
+            except (ValidationError, json.JSONDecodeError, ContentGenerationError, httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
                 last_err = exc
         raise ContentGenerationError(f"failed to generate {doc.document_id}: {last_err}")
 
