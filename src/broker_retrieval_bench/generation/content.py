@@ -87,9 +87,10 @@ class ContentGenerator:
     async def _generate_one(client: httpx.AsyncClient, doc: Document, workspace: Workspace) -> None:
         facts = _facts_for(doc, workspace)
         template = (PROMPTS_DIR / f"{_prompt_name(doc.document_type)}.md").read_text()
-        prompt = template.replace("{facts}", facts)
+        base_prompt = template.replace("{facts}", facts)
         structured = doc.document_type in _STRUCTURED
         last_err: Exception | None = None
+        prompt = base_prompt
         for _ in range(_MAX_RETRIES):
             try:
                 content = await ContentGenerator._call_model(client, workspace.config.text_model, prompt, structured)
@@ -100,7 +101,17 @@ class ContentGenerator:
                 else:
                     doc.text = content
                 return
-            except (ValidationError, json.JSONDecodeError, ContentGenerationError, httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+            except (ValidationError, json.JSONDecodeError) as exc:
+                # Surface the validation error so the LLM can self-correct on retry.
+                last_err = exc
+                problem = exc.json() if isinstance(exc, ValidationError) else str(exc)
+                prompt = (
+                    f"{base_prompt}\n\n"
+                    f"Your previous attempt failed JSON validation with this error:\n"
+                    f"{problem}\n"
+                    "Please regenerate STRICT JSON that conforms to the expected field types above."
+                )
+            except (ContentGenerationError, httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
                 last_err = exc
         raise ContentGenerationError(f"failed to generate {doc.document_id}: {last_err}")
 
