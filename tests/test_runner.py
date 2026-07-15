@@ -3,12 +3,47 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from broker_retrieval_bench.indexing.manifest_loader import load_manifest
 from broker_retrieval_bench.indexing.sqlite_index import build_index
+from broker_retrieval_bench.indexing.vector_index import build_vector_index
+from broker_retrieval_bench.retrieval.embedding_config import EmbeddingConfig
 from broker_retrieval_bench.retrieval.models import RunMetrics, TaskResult
 from broker_retrieval_bench.retrieval.runner import run_eval
+
+
+class _FakeEmbeddingClient:
+    """Deterministic async stub that returns L2-normalized vectors."""
+
+    def __init__(self, dim: int = 8) -> None:
+        self.dim = dim
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for i in range(len(texts)):
+            vec = [0.0] * self.dim
+            vec[i % self.dim] = 1.0
+            vectors.append(vec)
+        return vectors
+
+    async def embed_query(self, query: str) -> list[float]:
+        return [1.0] + [0.0] * (self.dim - 1)
+
+
+@pytest.fixture
+def fake_embedding_client():
+    return _FakeEmbeddingClient(dim=8)
+
+
+def _embedding_config() -> EmbeddingConfig:
+    return EmbeddingConfig(
+        openrouter_api_key="test-key",
+        embedding_model="test-model",
+        embedding_batch_size=16,
+        embedding_concurrency=2,
+    )
 
 
 def _build_tiny_workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -226,3 +261,122 @@ def test_run_eval_writes_artifacts_and_returns_run_dir(tmp_path: Path) -> None:
     assert metrics.num_tasks == 1
     assert "submission_context_assembly" in metrics.by_family
     assert "professional_liability" in metrics.by_line_of_business
+
+
+def test_run_eval_vector_strategy_writes_extended_config(
+    tmp_path: Path, fake_embedding_client
+) -> None:
+    workspace_root, manifest_path, gold_path = _build_tiny_workspace(tmp_path)
+    manifest = load_manifest(manifest_path, workspace_root)
+    sqlite_path = workspace_root / "indexes" / "sqlite" / "broker_workspace.db"
+    build_index(manifest, sqlite_path, workspace_root)
+    faiss_dir = workspace_root / "indexes" / "faiss"
+    build_vector_index(
+        manifest,
+        faiss_dir,
+        workspace_root,
+        embedding_client=fake_embedding_client,
+        embedding_model="test-model",
+    )
+
+    run_dir = tmp_path / "runs" / "retrieval" / "vector_run"
+    cfg = _embedding_config()
+    returned_run_dir = run_eval(
+        manifest_path=manifest_path,
+        gold_path=gold_path,
+        workspace_root=workspace_root,
+        strategy="vector",
+        top_k=10,
+        run_dir=run_dir,
+        embedding_config=cfg,
+        embedding_client=fake_embedding_client,
+    )
+
+    assert returned_run_dir == run_dir
+    config = yaml.safe_load((run_dir / "config.yaml").read_text())
+    assert config["strategy"] == "vector"
+    assert config["top_k"] == 10
+    assert config["embedding_model"] == "test-model"
+    assert config["dimensions"] == 8
+    assert config["similarity_metric"] == "inner_product"
+    assert config["embedding_batch_size"] == 16
+    assert config["embedding_concurrency"] == 2
+    assert "timestamp" in config
+    assert config["manifest_path"] == str(manifest_path)
+    assert config["gold_path"] == str(gold_path)
+    assert config["index_path"] == str(faiss_dir)
+
+    results = [
+        TaskResult.model_validate(json.loads(line))
+        for line in (run_dir / "results.jsonl").read_text().splitlines()
+    ]
+    assert len(results) == 1
+    assert results[0].task_id == "task_acme_submission_2026"
+    labels = {doc.document_id: doc.label for doc in results[0].retrieved_documents}
+    assert labels.get("doc_policy_acme_2026_current") == "required"
+
+
+def test_run_eval_hybrid_strategy_writes_rrf_config(
+    tmp_path: Path, fake_embedding_client
+) -> None:
+    workspace_root, manifest_path, gold_path = _build_tiny_workspace(tmp_path)
+    manifest = load_manifest(manifest_path, workspace_root)
+    sqlite_path = workspace_root / "indexes" / "sqlite" / "broker_workspace.db"
+    build_index(manifest, sqlite_path, workspace_root)
+    faiss_dir = workspace_root / "indexes" / "faiss"
+    build_vector_index(
+        manifest,
+        faiss_dir,
+        workspace_root,
+        embedding_client=fake_embedding_client,
+        embedding_model="test-model",
+    )
+
+    run_dir = tmp_path / "runs" / "retrieval" / "hybrid_run"
+    cfg = _embedding_config()
+    returned_run_dir = run_eval(
+        manifest_path=manifest_path,
+        gold_path=gold_path,
+        workspace_root=workspace_root,
+        strategy="hybrid",
+        top_k=10,
+        run_dir=run_dir,
+        embedding_config=cfg,
+        embedding_client=fake_embedding_client,
+    )
+
+    assert returned_run_dir == run_dir
+    config = yaml.safe_load((run_dir / "config.yaml").read_text())
+    assert config["strategy"] == "hybrid"
+    assert config["top_k"] == 10
+    assert config["embedding_model"] == "test-model"
+    assert config["dimensions"] == 8
+    assert config["similarity_metric"] == "inner_product"
+    assert config["embedding_batch_size"] == 16
+    assert config["embedding_concurrency"] == 2
+    assert config["hybrid_rrf_k"] == 60
+    assert config["hybrid_bm25_candidates"] == 50
+    assert config["hybrid_vector_candidates"] == 50
+    assert "timestamp" in config
+    assert config["manifest_path"] == str(manifest_path)
+    assert config["gold_path"] == str(gold_path)
+    assert config["index_path"] == str(workspace_root / "indexes")
+
+
+def test_run_eval_vector_missing_index_raises(tmp_path: Path) -> None:
+    workspace_root, manifest_path, gold_path = _build_tiny_workspace(tmp_path)
+    manifest = load_manifest(manifest_path, workspace_root)
+    sqlite_path = workspace_root / "indexes" / "sqlite" / "broker_workspace.db"
+    build_index(manifest, sqlite_path, workspace_root)
+    # No FAISS index built.
+
+    with pytest.raises(FileNotFoundError):
+        run_eval(
+            manifest_path=manifest_path,
+            gold_path=gold_path,
+            workspace_root=workspace_root,
+            strategy="vector",
+            top_k=10,
+            embedding_config=_embedding_config(),
+            embedding_client=_FakeEmbeddingClient(dim=8),
+        )
