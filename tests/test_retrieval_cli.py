@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 from click.testing import CliRunner
 
@@ -200,3 +201,162 @@ def test_cli_index_retrieve_and_eval_retrieval(tmp_path: Path, monkeypatch) -> N
     assert (run_dirs[0] / "results.jsonl").exists()
     assert (run_dirs[0] / "metrics.json").exists()
     assert (run_dirs[0] / "report.md").exists()
+
+
+class _FakeEmbeddingClient:
+    """Deterministic async stub that returns L2-normalized vectors."""
+
+    def __init__(self, dim: int = 8) -> None:
+        self.dim = dim
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for i in range(len(texts)):
+            vec = [0.0] * self.dim
+            vec[i % self.dim] = 1.0
+            vectors.append(vec)
+        return vectors
+
+    async def embed_query(self, query: str) -> list[float]:
+        return [1.0] + [0.0] * (self.dim - 1)
+
+
+@pytest.fixture
+def fake_embedding_client():
+    return _FakeEmbeddingClient(dim=8)
+
+
+def _patch_embedding_client(monkeypatch, fake):
+    """Patch the CLI's EmbeddingClient and the VectorRetriever default factory."""
+    monkeypatch.setattr(
+        "broker_retrieval_bench.cli.EmbeddingClient",
+        lambda *args, **kwargs: fake,
+    )
+    monkeypatch.setattr(
+        "broker_retrieval_bench.retrieval.vector_retriever._default_client",
+        lambda: fake,
+    )
+
+
+def _set_embedding_env(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("BROKER_EMBEDDING_MODEL", "test-model")
+
+
+def test_index_strategy_vector_builds_faiss(tmp_path: Path, monkeypatch, fake_embedding_client) -> None:
+    """`index --strategy vector --force` builds only the FAISS index."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _patch_embedding_client(monkeypatch, fake_embedding_client)
+    _set_embedding_env(monkeypatch)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "vector", "--force"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "indexes" / "faiss" / "documents.faiss").exists()
+    assert not (tmp_path / "indexes" / "sqlite" / "broker_workspace.db").exists()
+
+
+def test_index_strategy_hybrid_builds_both(tmp_path: Path, monkeypatch, fake_embedding_client) -> None:
+    """`index --strategy hybrid --force` builds both SQLite and FAISS indexes."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _patch_embedding_client(monkeypatch, fake_embedding_client)
+    _set_embedding_env(monkeypatch)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "hybrid", "--force"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "indexes" / "sqlite" / "broker_workspace.db").exists()
+    assert (tmp_path / "indexes" / "faiss" / "documents.faiss").exists()
+
+
+def test_retrieve_strategy_vector_prints_vector_score(tmp_path: Path, monkeypatch, fake_embedding_client) -> None:
+    """`retrieve --strategy vector` prints the vector_score column."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _patch_embedding_client(monkeypatch, fake_embedding_client)
+    _set_embedding_env(monkeypatch)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "vector", "--force"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(
+        cli, ["retrieve", "--strategy", "vector", "--task-id", "task_acme_submission_2026", "--top-k", "10"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "vector_score" in result.output
+    assert "doc_policy_acme_2026_current" in result.output
+
+
+def test_retrieve_strategy_hybrid_prints_fused(tmp_path: Path, monkeypatch, fake_embedding_client) -> None:
+    """`retrieve --strategy hybrid` prints bm25_rank, vector_rank, and hybrid_score."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _patch_embedding_client(monkeypatch, fake_embedding_client)
+    _set_embedding_env(monkeypatch)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "hybrid", "--force"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(
+        cli, ["retrieve", "--strategy", "hybrid", "--task-id", "task_acme_submission_2026", "--top-k", "10"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "bm25_rank" in result.output
+    assert "vector_rank" in result.output
+    assert "hybrid_score" in result.output
+
+
+def test_eval_retrieval_strategy_vector_writes_run(tmp_path: Path, monkeypatch, fake_embedding_client) -> None:
+    """`eval-retrieval --strategy vector` writes a run directory with strategy: vector."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _patch_embedding_client(monkeypatch, fake_embedding_client)
+    _set_embedding_env(monkeypatch)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "vector", "--force"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(cli, ["eval-retrieval", "--strategy", "vector", "--top-k", "10"])
+    assert result.exit_code == 0, result.output
+    run_dirs = list((tmp_path / "runs" / "retrieval").iterdir())
+    assert len(run_dirs) == 1
+    config = yaml.safe_load((run_dirs[0] / "config.yaml").read_text())
+    assert config["strategy"] == "vector"
+
+
+def test_eval_retrieval_strategy_hybrid_writes_run(tmp_path: Path, monkeypatch, fake_embedding_client) -> None:
+    """`eval-retrieval --strategy hybrid` writes a run directory with strategy: hybrid."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _patch_embedding_client(monkeypatch, fake_embedding_client)
+    _set_embedding_env(monkeypatch)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "hybrid", "--force"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(cli, ["eval-retrieval", "--strategy", "hybrid", "--top-k", "10"])
+    assert result.exit_code == 0, result.output
+    run_dirs = list((tmp_path / "runs" / "retrieval").iterdir())
+    assert len(run_dirs) == 1
+    config = yaml.safe_load((run_dirs[0] / "config.yaml").read_text())
+    assert config["strategy"] == "hybrid"
+
+
+def test_index_strategy_vector_missing_env_raises(tmp_path: Path, monkeypatch) -> None:
+    """`index --strategy vector` without env vars fails with a clear error."""
+    _build_tiny_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    monkeypatch.setenv("BROKER_EMBEDDING_MODEL", "")
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["index", "--strategy", "vector"])
+    assert result.exit_code != 0
+    assert result.exception is not None
+    assert "Missing required environment variables" in str(result.exception)
