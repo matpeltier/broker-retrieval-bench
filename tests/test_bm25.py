@@ -135,3 +135,27 @@ def test_bm25_retriever_returns_rank_and_score(tmp_path: Path):
     assert results[0].rank == 1
     assert results[1].rank == 2
     assert isinstance(results[0].score, float)
+
+
+def test_bm25_retriever_long_natural_language_query_returns_results(tmp_path: Path):
+    """Regression: long natural-language queries must not silently return empty.
+
+    The gold retrieval tasks use queries like
+    'Find the current E&O policy and current loss history for Atlas Consulting.
+     Ignore old drafts, archived policies, and stale loss runs.'
+    With an implicit-AND join across 17+ tokens, FTS5 matches no document
+    and BM25 returns []. Joining tokens with OR fixes this.
+    """
+    dest, manifest = _index(tmp_path)
+    retriever = BM25Retriever(dest, manifest)
+    # Minimal metadata filter that includes the acme documents.
+    filters = MetadataFilters(client_id="client_acme")
+    query = (
+        "Find the current E&O policy and current loss history for Atlas Consulting. "
+        "Ignore old drafts, archived policies, and stale loss runs."
+    )
+    results = retriever.retrieve(query, filters, top_k=10)
+    assert len(results) > 0, "long natural-language query should return at least one matching document"
+    # The current Acme policy should be among the top results.
+    ids = [r.document_id for r in results]
+    assert "doc_acme_current" in ids
