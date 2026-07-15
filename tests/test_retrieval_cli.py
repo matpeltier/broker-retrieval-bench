@@ -8,6 +8,8 @@ import yaml
 from click.testing import CliRunner
 
 from broker_retrieval_bench.cli import cli
+from broker_retrieval_bench.retrieval.metrics import aggregate
+from broker_retrieval_bench.retrieval.models import RetrievedDocument, TaskMetrics, TaskResult
 
 
 def _build_tiny_workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -360,3 +362,83 @@ def test_index_strategy_vector_missing_env_raises(tmp_path: Path, monkeypatch) -
     assert result.exit_code != 0
     assert result.exception is not None
     assert "Missing required environment variables" in str(result.exception)
+
+
+def _make_run_dir(tmp_path: Path, strategy: str, name: str) -> Path:
+    """Create a minimal retrieval run directory for the compare-retrieval CLI tests."""
+    run_dir = tmp_path / "runs" / "retrieval" / name
+    run_dir.mkdir(parents=True)
+    config = {
+        "strategy": strategy,
+        "top_k": 10,
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "index_path": str(tmp_path / "indexes"),
+        "manifest_path": str(tmp_path / "manifest.yaml"),
+        "gold_path": str(tmp_path / "gold.yaml"),
+    }
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    result = TaskResult(
+        task_id="task_1",
+        task_family="submission_context_assembly",
+        line_of_business="professional_liability",
+        query="query",
+        top_k=10,
+        retrieved_documents=[
+            RetrievedDocument(
+                document_id="doc_1",
+                rank=1,
+                score=1.0,
+                path="synthetic_workspace/drive/doc.md",
+                source_system="drive",
+                document_type="policy",
+                label="required" if strategy != "bm25" else None,
+            )
+        ],
+        metrics=TaskMetrics(
+            recall_at_5=1.0,
+            recall_at_10=1.0,
+            mrr_at_10=1.0,
+            ndcg_at_10=1.0,
+            has_forbidden_at_10=False,
+            has_wrong_version_at_10=False,
+            noise_at_10=0.0,
+        ),
+    )
+
+    metrics_path = run_dir / "metrics.json"
+    metrics_path.write_text(aggregate([result]).model_dump_json(indent=2), encoding="utf-8")
+
+    results_path = run_dir / "results.jsonl"
+    with results_path.open("w", encoding="utf-8") as fh:
+        fh.write(result.model_dump_json() + "\n")
+
+    return run_dir
+
+
+def test_compare_retrieval_writes_comparison(tmp_path: Path, monkeypatch) -> None:
+    """`compare-retrieval --runs a --runs b` writes a comparison report."""
+    monkeypatch.chdir(tmp_path)
+    bm25_dir = _make_run_dir(tmp_path, "bm25", "bm25")
+    vector_dir = _make_run_dir(tmp_path, "vector", "vector")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli, ["compare-retrieval", "--runs", str(bm25_dir), "--runs", str(vector_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    comparison_dirs = list((tmp_path / "runs" / "retrieval_comparisons").iterdir())
+    assert len(comparison_dirs) == 1
+    assert (comparison_dirs[0] / "comparison.md").exists()
+    assert str(comparison_dirs[0]) in result.output
+
+
+def test_compare_retrieval_too_few_runs_errors(tmp_path: Path, monkeypatch) -> None:
+    """`compare-retrieval` with a single run raises an error."""
+    monkeypatch.chdir(tmp_path)
+    bm25_dir = _make_run_dir(tmp_path, "bm25", "bm25")
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["compare-retrieval", "--runs", str(bm25_dir)])
+    assert result.exit_code != 0
+    assert "at least two" in result.output.lower()

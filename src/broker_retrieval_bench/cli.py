@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
@@ -16,6 +17,7 @@ from broker_retrieval_bench.indexing.manifest_loader import load_manifest
 from broker_retrieval_bench.indexing.sqlite_index import build_index
 from broker_retrieval_bench.indexing.vector_index import build_vector_index
 from broker_retrieval_bench.retrieval.base import get_retriever
+from broker_retrieval_bench.retrieval.comparison import ComparisonError, compare_runs
 from broker_retrieval_bench.retrieval.embedding_client import EmbeddingClient
 from broker_retrieval_bench.retrieval.embedding_config import EmbeddingConfig, EmbeddingConfigError
 from broker_retrieval_bench.retrieval.filters import build_filters
@@ -41,6 +43,11 @@ from broker_retrieval_bench.workflow.runs import (
 @click.group()
 def cli() -> None:
     """broker-retrieval-bench: synthetic brokerage workspace generator."""
+
+
+def _timestamp() -> str:
+    """Return an ISO-8601 UTC timestamp for run directories."""
+    return datetime.now(timezone.utc).isoformat()
 
 
 @cli.command()
@@ -265,6 +272,31 @@ def eval_retrieval(top_k: int, strategy: str) -> None:
     report_path = write_report(run_dir)
     click.echo(f"Wrote run artifacts to {run_dir}")
     click.echo(f"Wrote report to {report_path}")
+
+
+@cli.command(name="compare-retrieval")
+@click.option(
+    "--runs",
+    "runs",
+    required=True,
+    multiple=True,
+    type=click.Path(exists=True),
+    help="Two or more retrieval run directories to compare.",
+)
+def compare_retrieval(runs: tuple[str, ...]) -> None:
+    """Compare multiple retrieval runs and write a timestamped comparison report."""
+    if len(runs) < 2:
+        raise click.ClickException(
+            "compare-retrieval requires at least two run directories."
+        )
+    workspace_root = Path.cwd()
+    timestamp = _timestamp()
+    dest = workspace_root / paths.RETRIEVAL_COMPARISONS_DIR / timestamp.replace(":", "-")
+    try:
+        dest_dir = compare_runs([Path(r) for r in runs], dest)
+    except ComparisonError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Comparison written to {dest_dir}")
 
 
 @cli.command("run-workflow")
