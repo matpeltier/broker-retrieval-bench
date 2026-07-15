@@ -57,10 +57,16 @@ def _manifest(
     doc_ids: list[str],
     client_ids: list[str | None],
     lines_of_business: list[str | None],
+    is_current_versions: list[bool] | None = None,
+    noise_tags: list[list[str]] | None = None,
 ) -> ManifestData:
+    is_current_versions = is_current_versions or [True] * len(doc_ids)
+    noise_tags = noise_tags or [[]] * len(doc_ids)
     records: list[DocumentRecord] = []
     by_id: dict[str, DocumentRecord] = {}
-    for doc_id, client_id, lob in zip(doc_ids, client_ids, lines_of_business):
+    for doc_id, client_id, lob, current, tags in zip(
+        doc_ids, client_ids, lines_of_business, is_current_versions, noise_tags
+    ):
         record = DocumentRecord(
             document_id=doc_id,
             source_system="drive",
@@ -69,6 +75,8 @@ def _manifest(
             document_type="policy",
             client_id=client_id,
             line_of_business=lob,
+            is_current_version=current,
+            noise_tags=tags,
         )
         records.append(record)
         by_id[doc_id] = record
@@ -182,3 +190,31 @@ def test_vector_retrieve_missing_doc_id_mapping_raises(tmp_path: Path):
     )
     with pytest.raises(KeyError):
         retriever.retrieve("query", MetadataFilters(), top_k=10)
+
+
+def test_vector_retrieve_preserves_version_and_noise_tags(tmp_path: Path):
+    doc_ids = ["doc_current", "doc_stale"]
+    vectors = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.9, 0.1, 0.0, 0.0],
+    ]
+    query_vec = [1.0, 0.0, 0.0, 0.0]
+    index_root = _build_index(tmp_path, vectors, doc_ids)
+    manifest = _manifest(
+        doc_ids,
+        client_ids=["client_a", "client_a"],
+        lines_of_business=["eo", "eo"],
+        is_current_versions=[True, False],
+        noise_tags=[[], ["stale_version"]],
+    )
+    retriever = VectorRetriever(
+        index_root, manifest, embedding_client=_FakeEmbeddingClient(query_vec)
+    )
+    results = retriever.retrieve("query", MetadataFilters(), top_k=10)
+
+    stale = next(r for r in results if r.document_id == "doc_stale")
+    assert stale.is_current_version is False
+    assert stale.noise_tags == ["stale_version"]
+    current = next(r for r in results if r.document_id == "doc_current")
+    assert current.is_current_version is True
+    assert current.noise_tags == []

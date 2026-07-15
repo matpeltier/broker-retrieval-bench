@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import Any
 
@@ -150,3 +151,32 @@ async def test_embed_texts_raises_on_inconsistent_dimensions() -> None:
         await client.embed_texts(["a", "b"])
 
     assert "dimension" in str(exc.value).lower()
+
+
+def test_embed_query_safe_across_multiple_asyncio_run_loops() -> None:
+    """The same client instance must survive independent asyncio.run() loops.
+
+    VectorRetriever.retrieve bridges sync/async with ``asyncio.run()`` once per
+    query. A semaphore bound to the first loop would raise on the second call.
+    """
+    expected = [1.0, 2.0, 3.0]
+    call_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["input"] == ["query text"]
+        return _embedding_response([expected])
+
+    client = EmbeddingClient(
+        _make_config(EMBEDDING_CONCURRENCY="3"),
+        transport=httpx.MockTransport(handler),
+    )
+
+    first = asyncio.run(client.embed_query("query text"))
+    second = asyncio.run(client.embed_query("query text"))
+
+    assert first == expected
+    assert second == expected
+    assert call_count == 2

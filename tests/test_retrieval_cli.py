@@ -361,7 +361,7 @@ def test_index_strategy_vector_missing_env_raises(tmp_path: Path, monkeypatch) -
     result = runner.invoke(cli, ["index", "--strategy", "vector"])
     assert result.exit_code != 0
     assert result.exception is not None
-    assert "Missing required environment variables" in str(result.exception)
+    assert "Missing required environment variables" in result.output
 
 
 def _make_run_dir(tmp_path: Path, strategy: str, name: str) -> Path:

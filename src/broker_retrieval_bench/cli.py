@@ -103,7 +103,10 @@ def index(force: bool, strategy: str) -> None:
             raise click.ClickException(str(exc)) from exc
         click.echo(f"Indexed {len(manifest.documents)} documents to {dest}")
     elif strategy == "vector":
-        config = EmbeddingConfig.from_env()
+        try:
+            config = EmbeddingConfig.from_env()
+        except EmbeddingConfigError as exc:
+            raise click.ClickException(str(exc)) from exc
         client = EmbeddingClient(config)
         dest_dir = workspace_root / paths.FAISS_INDEX_DIR
         try:
@@ -121,32 +124,55 @@ def index(force: bool, strategy: str) -> None:
     elif strategy == "hybrid":
         sqlite_dest = workspace_root / paths.SQLITE_INDEX_PATH
         faiss_dest = workspace_root / paths.FAISS_INDEX_DIR
-        config = EmbeddingConfig.from_env()
+        try:
+            config = EmbeddingConfig.from_env()
+        except EmbeddingConfigError as exc:
+            raise click.ClickException(str(exc)) from exc
         client = EmbeddingClient(config)
 
+        built_any = False
         if force:
-            build_index(manifest, sqlite_dest, workspace_root, force=True)
-            build_vector_index(
-                manifest,
-                faiss_dest,
-                workspace_root,
-                embedding_client=client,
-                embedding_model=config.embedding_model,
-                force=True,
-            )
-        else:
-            if not sqlite_dest.exists():
-                build_index(manifest, sqlite_dest, workspace_root, force=False)
-            if not faiss_dest.exists():
+            try:
+                build_index(manifest, sqlite_dest, workspace_root, force=True)
                 build_vector_index(
                     manifest,
                     faiss_dest,
                     workspace_root,
                     embedding_client=client,
                     embedding_model=config.embedding_model,
-                    force=False,
+                    force=True,
                 )
-        click.echo(f"Indexed {len(manifest.documents)} documents to {workspace_root / paths.INDEXES_DIR}")
+            except FileExistsError as exc:
+                raise click.ClickException(str(exc)) from exc
+            built_any = True
+        else:
+            if not sqlite_dest.exists():
+                try:
+                    build_index(manifest, sqlite_dest, workspace_root, force=False)
+                except FileExistsError as exc:
+                    raise click.ClickException(str(exc)) from exc
+                built_any = True
+            if not faiss_dest.exists():
+                try:
+                    build_vector_index(
+                        manifest,
+                        faiss_dest,
+                        workspace_root,
+                        embedding_client=client,
+                        embedding_model=config.embedding_model,
+                        force=False,
+                    )
+                except FileExistsError as exc:
+                    raise click.ClickException(str(exc)) from exc
+                built_any = True
+        if built_any:
+            click.echo(
+                f"Indexed {len(manifest.documents)} documents to {workspace_root / paths.INDEXES_DIR}"
+            )
+        else:
+            click.echo(
+                f"Skipped existing indexes in {workspace_root / paths.INDEXES_DIR} (use --force to rebuild)"
+            )
 
 
 @cli.command()
@@ -185,7 +211,16 @@ def retrieve(task_id: str, top_k: int, strategy: str) -> None:
         raise click.ClickException(f"Task not found: {task_id}")
     task = tasks[task_id]
 
-    retriever = get_retriever(strategy, index_path, manifest)
+    if strategy == "bm25":
+        retriever = get_retriever(strategy, index_path, manifest)
+    else:
+        try:
+            config = EmbeddingConfig.from_env()
+        except EmbeddingConfigError as exc:
+            raise click.ClickException(str(exc)) from exc
+        retriever = get_retriever(
+            strategy, index_path, manifest, embedding_client=EmbeddingClient(config)
+        )
     filters = build_filters(task)
     results = retriever.retrieve(task.user_query, filters, top_k)
 
@@ -258,7 +293,10 @@ def eval_retrieval(top_k: int, strategy: str) -> None:
 
     run_kwargs: dict[str, object] = {"strategy": strategy, "top_k": top_k}
     if strategy in ("vector", "hybrid"):
-        config = EmbeddingConfig.from_env()
+        try:
+            config = EmbeddingConfig.from_env()
+        except EmbeddingConfigError as exc:
+            raise click.ClickException(str(exc)) from exc
         client = EmbeddingClient(config)
         run_kwargs["embedding_config"] = config
         run_kwargs["embedding_client"] = client
