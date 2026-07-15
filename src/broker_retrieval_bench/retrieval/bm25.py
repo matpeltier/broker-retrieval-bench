@@ -10,9 +10,14 @@ from broker_retrieval_bench.retrieval.models import MetadataFilters, RetrievedDo
 
 
 def _sanitize_query(query: str) -> str:
-    """Tokenize a raw query into safe FTS5 tokens joined by implicit AND."""
+    """Tokenize a raw query into safe FTS5 tokens joined by OR.
+
+    FTS5 implicit-AND on long natural-language queries returns zero matches
+    (no document contains every token), so we join with OR and let BM25
+    ranking reward documents containing more of the query terms.
+    """
     tokens = [token for token in re.findall(r"[a-zA-Z0-9]+", query) if token]
-    return " ".join(tokens)
+    return " OR ".join(tokens)
 
 
 class BM25Retriever:
