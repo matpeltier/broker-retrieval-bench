@@ -7,6 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import click
+from dotenv import load_dotenv
+
+# Auto-load .env from cwd so users don't need to manually source it.
+# Explicit env vars (already exported) take precedence over .env values.
+load_dotenv(".env")
 
 from broker_retrieval_bench import paths
 from broker_retrieval_bench.config import Config, ConfigError
