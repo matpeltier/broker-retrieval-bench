@@ -22,9 +22,9 @@ def test_get_retriever_bm25(tmp_path):
 def test_get_retriever_unknown(tmp_path):
     manifest = ManifestData(documents=[], by_id={}, raw={})
     with pytest.raises(ValueError) as exc:
-        get_retriever("vector", tmp_path / "index.db", manifest)
-    assert "vector" in str(exc.value)
+        get_retriever("gte", tmp_path / "index.db", manifest)
+    assert "gte" in str(exc.value)
 
 
-def test_strategies_only_contains_bm25():
-    assert set(STRATEGIES.keys()) == {"bm25"}
+def test_strategies_registered():
+    assert set(STRATEGIES.keys()) == {"bm25", "vector", "hybrid"}

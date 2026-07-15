@@ -9,3 +9,11 @@ def test_retrieval_paths_exist():
     assert paths.SQLITE_INDEX_PATH == "indexes/sqlite/broker_workspace.db"
     assert paths.RUNS_DIR == "runs"
     assert paths.RETRIEVAL_RUNS_DIR == "runs/retrieval"
+
+
+def test_faiss_index_dir():
+    assert paths.FAISS_INDEX_DIR == "indexes/faiss"
+
+
+def test_retrieval_comparisons_dir():
+    assert paths.RETRIEVAL_COMPARISONS_DIR == "runs/retrieval_comparisons"
