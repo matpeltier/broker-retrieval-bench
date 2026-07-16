@@ -10,3 +10,16 @@ dist/
 .tmp_workspace_generation/
 .env
 .worktrees/
+.DS_Store
+._.DS_Store
+._*
+/synthetic_workspace
+/manifests/
+/gold/
+/indexes/
+/runs/
+article3-results.tar.gz
+.superpowers
+.agents
+docs
+opencode.jsonc
