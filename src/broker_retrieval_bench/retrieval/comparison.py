@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from broker_retrieval_bench.retrieval.metrics import _is_wrong_entity_doc
 from broker_retrieval_bench.retrieval.models import RunMetrics, TaskResult
 
 __all__ = ["ComparisonError", "compare_runs", "load_run"]
@@ -24,7 +25,16 @@ _METRIC_FIELDS = [
     "ndcg_at_10",
     "forbidden_at_10_rate",
     "wrong_version_at_10_rate",
+    "wrong_version_at_1_rate",
+    "wrong_version_at_3_rate",
+    "wrong_version_at_5_rate",
+    "average_stale_documents_in_top_10",
     "noise_at_10_rate",
+    "wrong_entity_at_10_rate",
+    "wrong_entity_at_1_rate",
+    "wrong_entity_at_3_rate",
+    "wrong_entity_at_5_rate",
+    "average_wrong_entity_documents_in_top_10",
 ]
 
 
@@ -183,6 +193,14 @@ def compare_runs(run_dirs: list[Path], dest_dir: Path) -> Path:
                     "baseline_recall_at_10": baseline_recall,
                     "strategy_recall_at_10": strategy_recall,
                     "delta": delta,
+                    "baseline_wrong_version_at_1": int(base_result.metrics.has_wrong_version_at_1),
+                    "strategy_wrong_version_at_1": int(result.metrics.has_wrong_version_at_1),
+                    "baseline_stale_in_top_10": base_result.metrics.stale_documents_in_top_10,
+                    "strategy_stale_in_top_10": result.metrics.stale_documents_in_top_10,
+                    "baseline_wrong_entity_at_1": int(base_result.metrics.has_wrong_entity_at_1),
+                    "strategy_wrong_entity_at_1": int(result.metrics.has_wrong_entity_at_1),
+                    "baseline_wrong_entity_in_top_10": base_result.metrics.wrong_entity_documents_in_top_10,
+                    "strategy_wrong_entity_in_top_10": result.metrics.wrong_entity_documents_in_top_10,
                 }
                 if delta > 0:
                     improved.append(entry)
@@ -213,6 +231,68 @@ def compare_runs(run_dirs: list[Path], dest_dir: Path) -> Path:
         config["strategy"]: metrics.by_line_of_business for config, metrics, _ in loaded
     }
 
+    stale_by_strategy: dict[str, dict[str, list[dict[str, str]]]] = {}
+    wrong_entity_by_strategy: dict[str, dict[str, list[dict[str, str]]]] = {}
+    for config, _, results in loaded:
+        strategy = config["strategy"]
+        stale_at_1: list[dict[str, str]] = []
+        stale_elsewhere: list[dict[str, str]] = []
+        wrong_entity_at_1: list[dict[str, str]] = []
+        wrong_entity_elsewhere: list[dict[str, str]] = []
+        for result in results:
+            if result.metrics.has_wrong_version_at_1:
+                stale_at_1.append(
+                    {"task_id": result.task_id, "family": result.task_family}
+                )
+            elif result.metrics.has_wrong_version_at_10:
+                stale_elsewhere.append(
+                    {"task_id": result.task_id, "family": result.task_family}
+                )
+            if result.metrics.has_wrong_entity_at_1:
+                first_we = next(
+                    (
+                        {
+                            "task_id": result.task_id,
+                            "family": result.task_family,
+                            "document_id": doc.document_id,
+                            "document_type": doc.document_type,
+                            "line_of_business": doc.line_of_business or result.line_of_business,
+                            "rank": str(doc.rank),
+                        }
+                        for doc in result.retrieved_documents
+                        if _is_wrong_entity_doc(doc)
+                    ),
+                    None,
+                )
+                if first_we:
+                    wrong_entity_at_1.append(first_we)
+            elif result.metrics.has_wrong_entity_at_10:
+                first_we = next(
+                    (
+                        {
+                            "task_id": result.task_id,
+                            "family": result.task_family,
+                            "document_id": doc.document_id,
+                            "document_type": doc.document_type,
+                            "line_of_business": doc.line_of_business or result.line_of_business,
+                            "rank": str(doc.rank),
+                        }
+                        for doc in result.retrieved_documents
+                        if _is_wrong_entity_doc(doc)
+                    ),
+                    None,
+                )
+                if first_we:
+                    wrong_entity_elsewhere.append(first_we)
+        stale_by_strategy[strategy] = {
+            "stale_at_1": stale_at_1,
+            "stale_elsewhere": stale_elsewhere,
+        }
+        wrong_entity_by_strategy[strategy] = {
+            "wrong_entity_at_1": wrong_entity_at_1,
+            "wrong_entity_elsewhere": wrong_entity_elsewhere,
+        }
+
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     comparison: dict[str, Any] = {
@@ -241,6 +321,8 @@ def compare_runs(run_dirs: list[Path], dest_dir: Path) -> Path:
         by_family,
         by_line_of_business,
         baseline is not None,
+        stale_by_strategy,
+        wrong_entity_by_strategy,
     )
 
     _write_task_deltas_csv(dest_dir / "task_deltas.csv", per_task_deltas)
@@ -260,6 +342,8 @@ def _write_markdown(
     by_family: dict[str, dict[str, dict[str, float]]],
     by_line_of_business: dict[str, dict[str, dict[str, float]]],
     has_baseline: bool,
+    stale_by_strategy: dict[str, dict[str, list[dict[str, str]]]] | None = None,
+    wrong_entity_by_strategy: dict[str, dict[str, list[dict[str, str]]]] | None = None,
 ) -> None:
     lines: list[str] = ["# Retrieval Run Comparison", ""]
 
@@ -328,6 +412,56 @@ def _write_markdown(
         lines.append("_No noise documents introduced by vector._")
     lines.append("")
 
+    lines.extend(["## Stale-Version-At-Rank-1 vs Stale-Elsewhere", ""])
+    stale_by_strategy = stale_by_strategy or {}
+    for strategy in strategies:
+        lines.append(f"### {strategy}")
+        buckets = stale_by_strategy.get(strategy, {"stale_at_1": [], "stale_elsewhere": []})
+        stale_at_1 = buckets.get("stale_at_1", [])
+        stale_elsewhere = buckets.get("stale_elsewhere", [])
+        lines.append(f"**Stale at rank 1 ({len(stale_at_1)}):**")
+        if stale_at_1:
+            for item in sorted(stale_at_1, key=lambda x: x["task_id"]):
+                lines.append(f"- {item['task_id']} ({item['family']})")
+        else:
+            lines.append("- _(none)_")
+        lines.append(f"**Stale elsewhere in top-10 ({len(stale_elsewhere)}):**")
+        if stale_elsewhere:
+            for item in sorted(stale_elsewhere, key=lambda x: x["task_id"]):
+                lines.append(f"- {item['task_id']} ({item['family']})")
+        else:
+            lines.append("- _(none)_")
+        lines.append("")
+
+    lines.extend(["## Wrong-Entity-At-Rank-1 vs Wrong-Entity-Elsewhere", ""])
+    wrong_entity_by_strategy = wrong_entity_by_strategy or {}
+    for strategy in strategies:
+        lines.append(f"### {strategy}")
+        buckets = wrong_entity_by_strategy.get(
+            strategy, {"wrong_entity_at_1": [], "wrong_entity_elsewhere": []}
+        )
+        wrong_entity_at_1 = buckets.get("wrong_entity_at_1", [])
+        wrong_entity_elsewhere = buckets.get("wrong_entity_elsewhere", [])
+        lines.append(f"**Wrong entity at rank 1 ({len(wrong_entity_at_1)}):**")
+        if wrong_entity_at_1:
+            for item in sorted(wrong_entity_at_1, key=lambda x: x["task_id"]):
+                lines.append(
+                    f"- {item['task_id']} ({item['family']}) — {item['document_id']} "
+                    f"({item['document_type']}, {item['line_of_business']}, rank {item['rank']})"
+                )
+        else:
+            lines.append("- _(none)_")
+        lines.append(f"**Wrong entity elsewhere in top-10 ({len(wrong_entity_elsewhere)}):**")
+        if wrong_entity_elsewhere:
+            for item in sorted(wrong_entity_elsewhere, key=lambda x: x["task_id"]):
+                lines.append(
+                    f"- {item['task_id']} ({item['family']}) — {item['document_id']} "
+                    f"({item['document_type']}, {item['line_of_business']}, rank {item['rank']})"
+                )
+        else:
+            lines.append("- _(none)_")
+        lines.append("")
+
     lines.extend(["## Family Breakdown", ""])
     _write_cutup_table(lines, strategies, by_family)
 
@@ -392,6 +526,14 @@ def _write_task_deltas_csv(path: Path, per_task_deltas: dict[str, Any]) -> None:
                 "baseline_recall_at_10",
                 "strategy_recall_at_10",
                 "delta",
+                "baseline_wrong_version_at_1",
+                "strategy_wrong_version_at_1",
+                "baseline_stale_in_top_10",
+                "strategy_stale_in_top_10",
+                "baseline_wrong_entity_at_1",
+                "strategy_wrong_entity_at_1",
+                "baseline_wrong_entity_in_top_10",
+                "strategy_wrong_entity_in_top_10",
             ]
         )
         for strategy, buckets in per_task_deltas.items():
@@ -408,5 +550,13 @@ def _write_task_deltas_csv(path: Path, per_task_deltas: dict[str, Any]) -> None:
                         entry["baseline_recall_at_10"],
                         entry["strategy_recall_at_10"],
                         entry["delta"],
+                        entry["baseline_wrong_version_at_1"],
+                        entry["strategy_wrong_version_at_1"],
+                        entry["baseline_stale_in_top_10"],
+                        entry["strategy_stale_in_top_10"],
+                        entry["baseline_wrong_entity_at_1"],
+                        entry["strategy_wrong_entity_at_1"],
+                        entry["baseline_wrong_entity_in_top_10"],
+                        entry["strategy_wrong_entity_in_top_10"],
                     ]
                 )

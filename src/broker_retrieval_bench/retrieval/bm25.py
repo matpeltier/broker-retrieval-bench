@@ -80,7 +80,7 @@ class BM25Retriever:
             clauses.append("account_id = ?")
             params.append(filters.account_id)
         if filters.line_of_business:
-            clauses.append("line_of_business = ?")
+            clauses.append("(line_of_business = ? OR line_of_business IS NULL)")
             params.append(filters.line_of_business)
         where = " AND ".join(clauses) if clauses else "1=1"
         sql = f"SELECT document_id FROM documents WHERE {where}"

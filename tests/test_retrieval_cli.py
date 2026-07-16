@@ -402,6 +402,10 @@ def _make_run_dir(tmp_path: Path, strategy: str, name: str) -> Path:
             ndcg_at_10=1.0,
             has_forbidden_at_10=False,
             has_wrong_version_at_10=False,
+            has_wrong_version_at_1=False,
+            has_wrong_version_at_3=False,
+            has_wrong_version_at_5=False,
+            stale_documents_in_top_10=0,
             noise_at_10=0.0,
         ),
     )

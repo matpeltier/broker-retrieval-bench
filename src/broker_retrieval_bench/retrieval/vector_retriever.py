@@ -122,7 +122,11 @@ class VectorRetriever:
                 continue
             if filters.account_id and doc.account_id != filters.account_id:
                 continue
-            if filters.line_of_business and doc.line_of_business != filters.line_of_business:
+            if (
+                filters.line_of_business
+                and doc.line_of_business is not None
+                and doc.line_of_business != filters.line_of_business
+            ):
                 continue
             ids.append(doc_id)
         return ids

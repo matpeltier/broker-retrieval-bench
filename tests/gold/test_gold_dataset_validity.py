@@ -65,7 +65,7 @@ def _eligible_doc_ids(workspace, task):
 
 
 def test_all_four_task_families_present():
-    ws = build_tiny_workspace()
+    ws = _build_rich_workspace()
     dataset = GoldTaskGenerator().generate(ws, requested_count=50, seed=42)
     families = {t.task_family for t in dataset.tasks}
     assert families == set(TASK_FAMILIES), f"missing families: {set(TASK_FAMILIES) - families}"
@@ -76,8 +76,35 @@ def test_eo_to_non_eo_ratio_is_80_20():
     dataset = GoldTaskGenerator().generate(ws, requested_count=50, seed=42)
     eo = sum(1 for t in dataset.tasks if t.line_of_business == EO_SLUG)
     non_eo = len(dataset.tasks) - eo
-    assert 35 <= eo <= 45, f"expected 35-45 E&O tasks, got {eo}"
-    assert 5 <= non_eo <= 15, f"expected 5-15 non-E&O tasks, got {non_eo}"
+    assert 38 <= eo <= 42, f"expected 38-42 E&O tasks, got {eo}"
+    assert 8 <= non_eo <= 12, f"expected 8-12 non-E&O tasks, got {non_eo}"
+
+
+def test_non_eo_tasks_present_with_dominant_eo_account_lob():
+    """Regression: even when most accounts carry E&O as their first current LOB,
+    the generator must still produce non-E&O tasks (not collapse to 100% E&O).
+    """
+    ws = _build_rich_workspace(nb_customers=30)
+    dataset = GoldTaskGenerator().generate(ws, requested_count=50, seed=42)
+    non_eo = sum(1 for t in dataset.tasks if t.line_of_business != EO_SLUG)
+    assert non_eo > 0, f"expected non-E&O tasks, got {non_eo}"
+
+
+def test_lob_mix_in_ranked_and_capped_tasks_with_dominant_eo():
+    ws = _build_rich_workspace(nb_customers=30)
+    dataset = GoldTaskGenerator().generate(ws, requested_count=50, seed=42)
+    families = {t.task_family for t in dataset.tasks}
+    assert families == set(TASK_FAMILIES), f"missing families: {set(TASK_FAMILIES) - families}"
+
+    eo = sum(1 for t in dataset.tasks if t.line_of_business == EO_SLUG)
+    non_eo = len(dataset.tasks) - eo
+    assert 37 <= eo <= 43, f"expected ~40 E&O tasks, got {eo}"
+    assert 7 <= non_eo <= 13, f"expected ~10 non-E&O tasks, got {non_eo}"
+
+    # When candidates are sufficient, every family should have at least one non-E&O task.
+    for family in TASK_FAMILIES:
+        non_eo_in_family = [t for t in dataset.tasks if t.task_family == family and t.line_of_business != EO_SLUG]
+        assert non_eo_in_family, f"no non-E&O tasks in family {family}"
 
 
 def test_every_required_document_exists_in_manifest():
@@ -127,6 +154,7 @@ def test_generation_is_deterministic_under_same_seed():
     b = gen.generate(ws, requested_count=50, seed=42)
     assert [t.task_id for t in a.tasks] == [t.task_id for t in b.tasks]
     for ta, tb in zip(a.tasks, b.tasks):
+        assert ta.user_query == tb.user_query
         assert ta.required_documents == tb.required_documents
         assert ta.supporting_documents == tb.supporting_documents
         assert ta.distractor_documents == tb.distractor_documents

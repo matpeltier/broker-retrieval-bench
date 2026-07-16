@@ -190,7 +190,7 @@ def build_tiny_workspace() -> Workspace:
         _doc("doc_policy_novasys_2025_stale", dtype=DocumentType.POLICY, client_id="client_novasys", account_id="acct_novasys_2026", policy_id="policy_novasys_2025", is_current_version=False, noise_tags=["stale_version"]),
         _doc("doc_policy_novasys_2025_duplicate", dtype=DocumentType.POLICY, client_id="client_novasys", account_id="acct_novasys_2026", policy_id="policy_novasys_2025", is_duplicate_of="doc_policy_novasys_2025_stale", noise_tags=["duplicate"]),
         _doc("doc_loss_run_novasys_2026_current", dtype=DocumentType.LOSS_RUN, client_id="client_novasys", account_id="acct_novasys_2026"),
-        _doc("doc_questionnaire_novasys_2026_current", dtype=DocumentType.QUESTIONNAIRE, client_id="client_novasys", account_id="acct_novasys_2026"),
+        _doc("doc_questionnaire_novasys_2026_current", dtype=DocumentType.QUESTIONNAIRE, client_id="client_novasys", account_id="acct_novasys_2026", policy_id="policy_novasys_2026"),
         _doc("doc_crm_record_novasys_2026", dtype=DocumentType.CRM_RECORD, client_id="client_novasys", account_id="acct_novasys_2026", source=SourceSystem.CRM),
         _doc("doc_email_thread_novasys_recent", dtype=DocumentType.EMAIL_THREAD, client_id="client_novasys", account_id="acct_novasys_2026", source=SourceSystem.GMAIL, fmt=DocumentFormat.EML),
         _doc("doc_registry_extract_novasys_current", dtype=DocumentType.REGISTRY_EXTRACT, client_id="client_novasys", account_id=None, source=SourceSystem.REGISTRY),

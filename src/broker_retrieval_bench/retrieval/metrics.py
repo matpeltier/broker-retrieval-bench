@@ -11,6 +11,10 @@ from broker_retrieval_bench.retrieval.models import RetrievedDocument, RunMetric
 _GAIN = {"required": 3, "supporting": 1, "distractor": 0, "forbidden": 0}
 
 
+class MetricDataInconsistencyError(ValueError):
+    """Raised when a document's noise_tags disagree with is_current_version."""
+
+
 def _label(doc_id: str, task: RetrievalTask) -> str | None:
     if doc_id in task.required_documents:
         return "required"
@@ -50,20 +54,54 @@ def has_forbidden_at_10(forbidden: list[str], retrieved_ids: list[str]) -> bool:
     return bool(set(forbidden) & set(retrieved_ids[:10]))
 
 
-def has_wrong_version_at_10(retrieved_top10: list[RetrievedDocument], task: RetrievalTask) -> bool:
+def _is_stale_doc(doc: RetrievedDocument, task: RetrievalTask) -> bool:
+    """Return True when ``doc`` looks like a stale/wrong-version policy or loss run."""
     expected_current = set(task.required_documents) | set(task.supporting_documents)
-    for doc in retrieved_top10[:10]:
-        if (
-            not doc.is_current_version
-            and doc.document_id in expected_current
-            and doc.document_type in {"policy", "loss_run"}
-        ):
-            return True
-        if doc.document_id in task.forbidden_documents and any(
-            tag in doc.noise_tags for tag in {"stale_version", "wrong_entity"}
-        ):
-            return True
+    if (
+        doc.document_type in {"policy", "loss_run"}
+        and not doc.is_current_version
+        and doc.document_id in expected_current
+    ):
+        return True
+    if doc.document_id in task.forbidden_documents and any(
+        tag in doc.noise_tags for tag in {"stale_version"}
+    ):
+        return True
+    # Belt-and-suspenders: catch stale same-LOB policies / loss runs even if the
+    # labeler did not route them to forbidden_documents.
+    if (
+        doc.document_type in {"policy", "loss_run"}
+        and not doc.is_current_version
+        and doc.line_of_business == task.line_of_business
+        and "stale_version" in doc.noise_tags
+    ):
+        return True
     return False
+
+
+def _is_wrong_entity_doc(doc: RetrievedDocument, task: RetrievalTask | None = None) -> bool:
+    """Return True when ``doc`` is a wrong-entity result (different entity, tagged ``wrong_entity``)."""
+    return "wrong_entity" in doc.noise_tags
+
+
+def count_stale_in_top_n(retrieved: list[RetrievedDocument], task: RetrievalTask, n: int) -> int:
+    return sum(1 for doc in retrieved[:n] if _is_stale_doc(doc, task))
+
+
+def count_wrong_entity_in_top_n(retrieved: list[RetrievedDocument], task: RetrievalTask, n: int) -> int:
+    return sum(1 for doc in retrieved[:n] if _is_wrong_entity_doc(doc, task))
+
+
+def has_wrong_version_at_n(retrieved: list[RetrievedDocument], task: RetrievalTask, n: int) -> bool:
+    return count_stale_in_top_n(retrieved, task, n) > 0
+
+
+def has_wrong_entity_at_n(retrieved: list[RetrievedDocument], task: RetrievalTask, n: int) -> bool:
+    return count_wrong_entity_in_top_n(retrieved, task, n) > 0
+
+
+def has_wrong_version_at_10(retrieved_top10: list[RetrievedDocument], task: RetrievalTask) -> bool:
+    return has_wrong_version_at_n(retrieved_top10, task, 10)
 
 
 def noise_at_10(retrieved_top10: list[RetrievedDocument], task: RetrievalTask) -> float:
@@ -74,7 +112,18 @@ def noise_at_10(retrieved_top10: list[RetrievedDocument], task: RetrievalTask) -
     return noisy / len(labels)
 
 
+def _validate_stale_consistency(doc: RetrievedDocument) -> None:
+    """If noise_tags claim stale_version, the doc must not be the current version."""
+    if "stale_version" in doc.noise_tags and doc.is_current_version:
+        raise MetricDataInconsistencyError(
+            f"Document {doc.document_id} has noise_tags=['stale_version'] but "
+            f"is_current_version=True; these fields disagree."
+        )
+
+
 def compute_task_metrics(task: RetrievalTask, retrieved: list[RetrievedDocument], top_k: int) -> TaskMetrics:
+    for doc in retrieved:
+        _validate_stale_consistency(doc)
     retrieved_ids = [doc.document_id for doc in retrieved]
     label_by_docid = {
         doc.document_id: label for doc in retrieved[:10] if (label := _label(doc.document_id, task))
@@ -86,6 +135,15 @@ def compute_task_metrics(task: RetrievalTask, retrieved: list[RetrievedDocument]
         ndcg_at_10=ndcg_at_10(label_by_docid),
         has_forbidden_at_10=has_forbidden_at_10(task.forbidden_documents, retrieved_ids),
         has_wrong_version_at_10=has_wrong_version_at_10(retrieved, task),
+        has_wrong_version_at_1=has_wrong_version_at_n(retrieved, task, 1),
+        has_wrong_version_at_3=has_wrong_version_at_n(retrieved, task, 3),
+        has_wrong_version_at_5=has_wrong_version_at_n(retrieved, task, 5),
+        stale_documents_in_top_10=count_stale_in_top_n(retrieved, task, 10),
+        has_wrong_entity_at_10=has_wrong_entity_at_n(retrieved, task, 10),
+        has_wrong_entity_at_1=has_wrong_entity_at_n(retrieved, task, 1),
+        has_wrong_entity_at_3=has_wrong_entity_at_n(retrieved, task, 3),
+        has_wrong_entity_at_5=has_wrong_entity_at_n(retrieved, task, 5),
+        wrong_entity_documents_in_top_10=count_wrong_entity_in_top_n(retrieved, task, 10),
         noise_at_10=noise_at_10(retrieved, task),
     )
 
@@ -104,7 +162,16 @@ def _metrics_dict(values: list[TaskMetrics]) -> dict[str, float]:
         "ndcg_at_10": _mean([m.ndcg_at_10 for m in values]),
         "forbidden_at_10_rate": _mean([1.0 if m.has_forbidden_at_10 else 0.0 for m in values]),
         "wrong_version_at_10_rate": _mean([1.0 if m.has_wrong_version_at_10 else 0.0 for m in values]),
+        "wrong_version_at_1_rate": _mean([1.0 if m.has_wrong_version_at_1 else 0.0 for m in values]),
+        "wrong_version_at_3_rate": _mean([1.0 if m.has_wrong_version_at_3 else 0.0 for m in values]),
+        "wrong_version_at_5_rate": _mean([1.0 if m.has_wrong_version_at_5 else 0.0 for m in values]),
+        "average_stale_documents_in_top_10": _mean([float(m.stale_documents_in_top_10) for m in values]),
         "noise_at_10_rate": _mean([m.noise_at_10 for m in values]),
+        "wrong_entity_at_10_rate": _mean([1.0 if m.has_wrong_entity_at_10 else 0.0 for m in values]),
+        "wrong_entity_at_1_rate": _mean([1.0 if m.has_wrong_entity_at_1 else 0.0 for m in values]),
+        "wrong_entity_at_3_rate": _mean([1.0 if m.has_wrong_entity_at_3 else 0.0 for m in values]),
+        "wrong_entity_at_5_rate": _mean([1.0 if m.has_wrong_entity_at_5 else 0.0 for m in values]),
+        "average_wrong_entity_documents_in_top_10": _mean([float(m.wrong_entity_documents_in_top_10) for m in values]),
     }
 
 
@@ -117,7 +184,16 @@ def aggregate(task_results: list[TaskResult]) -> RunMetrics:
             ndcg_at_10=0.0,
             forbidden_at_10_rate=0.0,
             wrong_version_at_10_rate=0.0,
+            wrong_version_at_1_rate=0.0,
+            wrong_version_at_3_rate=0.0,
+            wrong_version_at_5_rate=0.0,
+            average_stale_documents_in_top_10=0.0,
             noise_at_10_rate=0.0,
+            wrong_entity_at_10_rate=0.0,
+            wrong_entity_at_1_rate=0.0,
+            wrong_entity_at_3_rate=0.0,
+            wrong_entity_at_5_rate=0.0,
+            average_wrong_entity_documents_in_top_10=0.0,
             num_tasks=0,
             by_family={},
             by_line_of_business={},
@@ -136,7 +212,16 @@ def aggregate(task_results: list[TaskResult]) -> RunMetrics:
         ndcg_at_10=_mean([m.ndcg_at_10 for m in metrics]),
         forbidden_at_10_rate=_mean([1.0 if m.has_forbidden_at_10 else 0.0 for m in metrics]),
         wrong_version_at_10_rate=_mean([1.0 if m.has_wrong_version_at_10 else 0.0 for m in metrics]),
+        wrong_version_at_1_rate=_mean([1.0 if m.has_wrong_version_at_1 else 0.0 for m in metrics]),
+        wrong_version_at_3_rate=_mean([1.0 if m.has_wrong_version_at_3 else 0.0 for m in metrics]),
+        wrong_version_at_5_rate=_mean([1.0 if m.has_wrong_version_at_5 else 0.0 for m in metrics]),
+        average_stale_documents_in_top_10=_mean([float(m.stale_documents_in_top_10) for m in metrics]),
         noise_at_10_rate=_mean([m.noise_at_10 for m in metrics]),
+        wrong_entity_at_10_rate=_mean([1.0 if m.has_wrong_entity_at_10 else 0.0 for m in metrics]),
+        wrong_entity_at_1_rate=_mean([1.0 if m.has_wrong_entity_at_1 else 0.0 for m in metrics]),
+        wrong_entity_at_3_rate=_mean([1.0 if m.has_wrong_entity_at_3 else 0.0 for m in metrics]),
+        wrong_entity_at_5_rate=_mean([1.0 if m.has_wrong_entity_at_5 else 0.0 for m in metrics]),
+        average_wrong_entity_documents_in_top_10=_mean([float(m.wrong_entity_documents_in_top_10) for m in metrics]),
         num_tasks=len(task_results),
         by_family={family: _metrics_dict(items) for family, items in by_family.items()},
         by_line_of_business={lob: _metrics_dict(items) for lob, items in by_lob.items()},
