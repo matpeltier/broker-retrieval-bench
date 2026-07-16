@@ -52,6 +52,10 @@ def test_task_result_schema():
             ndcg_at_10=0.9,
             has_forbidden_at_10=False,
             has_wrong_version_at_10=False,
+            has_wrong_version_at_1=False,
+            has_wrong_version_at_3=False,
+            has_wrong_version_at_5=False,
+            stale_documents_in_top_10=0,
             noise_at_10=0.0,
         ),
     )
@@ -66,6 +70,10 @@ def test_run_metrics_schema():
         ndcg_at_10=0.9,
         forbidden_at_10_rate=0.0,
         wrong_version_at_10_rate=0.0,
+        wrong_version_at_1_rate=0.0,
+        wrong_version_at_3_rate=0.0,
+        wrong_version_at_5_rate=0.0,
+        average_stale_documents_in_top_10=0.0,
         noise_at_10_rate=0.0,
         num_tasks=1,
     )

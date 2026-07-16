@@ -22,7 +22,7 @@ def _cand(**o):
 def test_build_submission_task():
     t = TaskFamilyBuilder().build(_cand(), "submission_context_assembly")
     assert t.task_family == "submission_context_assembly"
-    assert t.task_id == "task_submission_novasys_2026"
+    assert t.task_id == "task_submission_novasys_2026_professional_liability"
     assert t.line_of_business == "professional_liability"
     assert "NovaSys" in t.user_query
     assert t.required_documents == ["__placeholder__"]

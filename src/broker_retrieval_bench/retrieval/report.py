@@ -30,7 +30,16 @@ def build_report(run_metrics: RunMetrics, task_results: list[TaskResult], config
     lines.append(f"- nDCG@10: {run_metrics.ndcg_at_10:.3f}")
     lines.append(f"- Forbidden@10 rate: {run_metrics.forbidden_at_10_rate:.3f}")
     lines.append(f"- Wrong-version@10 rate: {run_metrics.wrong_version_at_10_rate:.3f}")
+    lines.append(f"- Wrong-version@1 rate: {run_metrics.wrong_version_at_1_rate:.3f}")
+    lines.append(f"- Wrong-version@3 rate: {run_metrics.wrong_version_at_3_rate:.3f}")
+    lines.append(f"- Wrong-version@5 rate: {run_metrics.wrong_version_at_5_rate:.3f}")
+    lines.append(f"- Average stale documents in top-10: {run_metrics.average_stale_documents_in_top_10:.3f}")
     lines.append(f"- Noise@10 rate: {run_metrics.noise_at_10_rate:.3f}")
+    lines.append(f"- Wrong-entity@10 rate: {run_metrics.wrong_entity_at_10_rate:.3f}")
+    lines.append(f"- Wrong-entity@1 rate: {run_metrics.wrong_entity_at_1_rate:.3f}")
+    lines.append(f"- Wrong-entity@3 rate: {run_metrics.wrong_entity_at_3_rate:.3f}")
+    lines.append(f"- Wrong-entity@5 rate: {run_metrics.wrong_entity_at_5_rate:.3f}")
+    lines.append(f"- Average wrong-entity documents in top-10: {run_metrics.average_wrong_entity_documents_in_top_10:.3f}")
     lines.append("")
 
     lines.append("## Metrics by Task Family")
@@ -84,8 +93,26 @@ def build_report(run_metrics: RunMetrics, task_results: list[TaskResult], config
     lines.append("## Notes on Common Failure Patterns")
     lines.append("")
     stale_count = sum(1 for r in task_results if r.metrics.has_wrong_version_at_10)
+    stale_first = sum(1 for r in task_results if r.metrics.has_wrong_version_at_1)
+    stale_lower = sum(
+        1
+        for r in task_results
+        if r.metrics.has_wrong_version_at_10 and not r.metrics.has_wrong_version_at_1
+    )
+    we_count = sum(1 for r in task_results if r.metrics.has_wrong_entity_at_10)
+    we_first = sum(1 for r in task_results if r.metrics.has_wrong_entity_at_1)
+    we_lower = sum(
+        1
+        for r in task_results
+        if r.metrics.has_wrong_entity_at_10 and not r.metrics.has_wrong_entity_at_1
+    )
     noisy_count = sum(1 for r in task_results if r.metrics.noise_at_10 > 0)
     lines.append(f"- Tasks returning a wrong/stale version: {stale_count}")
+    lines.append(f"- Tasks returning a stale doc at rank 1: {stale_first}")
+    lines.append(f"- Tasks returning a stale doc lower in top-10: {stale_lower}")
+    lines.append(f"- Tasks returning a wrong-entity doc: {we_count}")
+    lines.append(f"- Tasks returning a wrong-entity doc at rank 1: {we_first}")
+    lines.append(f"- Tasks returning a wrong-entity doc lower in top-10: {we_lower}")
     lines.append(f"- Tasks with any distractor/forbidden noise in top-10: {noisy_count}")
     lines.append("")
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from importlib.resources import files
 
@@ -9,6 +10,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from broker_retrieval_bench.models import Document, DocumentType, Workspace
+from broker_retrieval_bench.rng import make_rng
 
 PROMPTS_DIR = files("broker_retrieval_bench") / "seed" / "prompts"
 
@@ -65,6 +67,17 @@ _VALIDATORS = {
     DocumentType.CARRIER_REQUIREMENTS: _CarrierReqPayload,
 }
 
+_LOB_SYNONYMS: dict[str, list[str]] = {
+    "professional_liability": [
+        "E&O",
+        "professional liability",
+        "professional indemnity",
+    ],
+}
+
+_LOSS_SYNONYMS = ["loss run", "loss history", "claims history"]
+_RECENCY_SYNONYMS = ["current", "active", "renewal"]
+
 
 class ContentGenerator:
     @staticmethod
@@ -87,12 +100,16 @@ class ContentGenerator:
     async def _generate_one(client: httpx.AsyncClient, doc: Document, workspace: Workspace) -> None:
         facts = _facts_for(doc, workspace)
         template = (PROMPTS_DIR / f"{_prompt_name(doc.document_type)}.md").read_text()
-        prompt = template.replace("{facts}", facts)
+        base_prompt = template.replace("{facts}", facts)
         structured = doc.document_type in _STRUCTURED
         last_err: Exception | None = None
+        prompt = base_prompt
+        temperature = 0.0
         for _ in range(_MAX_RETRIES):
             try:
-                content = await ContentGenerator._call_model(client, workspace.config.text_model, prompt, structured)
+                content = await ContentGenerator._call_model(
+                    client, workspace.config.text_model, prompt, structured, temperature=temperature
+                )
                 if structured:
                     model = _VALIDATORS[doc.document_type]
                     parsed = model.model_validate(json.loads(content)).model_dump()
@@ -100,15 +117,36 @@ class ContentGenerator:
                 else:
                     doc.text = content
                 return
-            except (ValidationError, json.JSONDecodeError, ContentGenerationError, httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+            except (ValidationError, json.JSONDecodeError) as exc:
+                # Surface the validation error so the LLM can self-correct on retry.
+                last_err = exc
+                problem = exc.json() if isinstance(exc, ValidationError) else str(exc)
+                prompt = (
+                    f"{base_prompt}\n\n"
+                    f"Your previous attempt failed JSON validation with this error:\n"
+                    f"{problem}\n"
+                    "Please regenerate STRICT JSON that conforms to the expected field types above."
+                )
+            except httpx.HTTPStatusError as exc:
+                last_err = exc
+                response = exc.response
+                response_text = response.text if response is not None else ""
+                if response is not None and response.status_code == 400 and "temperature" in response_text.lower():
+                    # Some providers reject temperature=0; retry with a negligible positive value.
+                    temperature = 0.0001
+                    continue
+            except (ContentGenerationError, httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
                 last_err = exc
         raise ContentGenerationError(f"failed to generate {doc.document_id}: {last_err}")
 
     @staticmethod
-    async def _call_model(client: httpx.AsyncClient, model: str, prompt: str, json_mode: bool) -> str:
+    async def _call_model(
+        client: httpx.AsyncClient, model: str, prompt: str, json_mode: bool, *, temperature: float = 0.0
+    ) -> str:
         body = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}
@@ -146,7 +184,32 @@ def _facts_for(doc: Document, ws: Workspace) -> str:
                   f"expiry_date={policy.expiry_date}", f"limits={policy.limits}",
                   f"deductible={policy.deductible}",
                   f"retroactive_date={policy.retroactive_date}"]
+        terminology = _terminology_line(doc, policy, ws)
+        if terminology:
+            lines.append(terminology)
     carrier = next((c for c in ws.carriers if c.carrier_id == doc.carrier_id), None) if doc.carrier_id else None
     if carrier:
         lines += [f"carrier={carrier.name}", f"appetite_notes={carrier.appetite_notes}"]
     return "\n".join(lines)
+
+
+def _terminology_line(doc: Document, policy, ws: Workspace) -> str | None:
+    """Return a deterministic terminology hint for docs tied to a policy."""
+    from broker_retrieval_bench.gold.normalization import normalize_line_of_business
+
+    try:
+        lob = normalize_line_of_business(policy.product)
+    except ValueError:
+        return None
+
+    doc_seed = int(hashlib.sha256(doc.document_id.encode("utf-8")).hexdigest(), 16) % (2**32)
+    rng = make_rng(ws.config.random_seed + doc_seed)
+
+    lob_syn = rng.choice(_LOB_SYNONYMS[lob]) if lob in _LOB_SYNONYMS else policy.product
+    loss_syn = rng.choice(_LOSS_SYNONYMS)
+    recency_syn = rng.choice(_RECENCY_SYNONYMS)
+    return (
+        f'terminology: use "{lob_syn}" for the product name; '
+        f'use "{loss_syn}" for the loss data section; '
+        f'describe the policy as "{recency_syn}".'
+    )

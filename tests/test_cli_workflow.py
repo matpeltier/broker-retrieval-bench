@@ -204,6 +204,8 @@ def test_run_workflow_happy_path(tmp_path, workflow_env, fake_client, monkeypatc
 def test_run_workflow_missing_config_exits_2(tmp_path, fake_client, monkeypatch):
     # Only set OPENROUTER_API_KEY; omit eval/judge models.
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.delenv("BROKER_EVAL_MODEL", raising=False)
+    monkeypatch.delenv("BROKER_JUDGE_MODEL", raising=False)
     monkeypatch.chdir(tmp_path)
 
     retrieval_run = _make_retrieval_run(tmp_path)
@@ -299,6 +301,8 @@ def test_judge_workflow_missing_raw_outputs(tmp_path, workflow_env, fake_client,
 
 def test_judge_workflow_missing_config_exits_2(tmp_path, fake_client, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.delenv("BROKER_EVAL_MODEL", raising=False)
+    monkeypatch.delenv("BROKER_JUDGE_MODEL", raising=False)
 
     run_dir = create_workflow_run_dir(base_dir=tmp_path / "runs" / "workflow")
     pkg = _make_context_package("task_judge")

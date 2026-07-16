@@ -202,7 +202,11 @@ def _build_tiny_workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
             "target_year": 2026,
             "user_query": "Acme policy",
             "required_documents": ["doc_policy_acme_2026_current", "doc_loss_run_acme_2026"],
-            "supporting_documents": ["doc_email_acme"],
+            "supporting_documents": [
+                "doc_email_acme",
+                "doc_crm_acme_2026",
+                "doc_questionnaire_acme_2026",
+            ],
             "distractor_documents": [],
             "forbidden_documents": ["doc_policy_acme_2025_stale"],
             "evaluation_notes": "Tests current-policy retrieval avoiding stale version.",
